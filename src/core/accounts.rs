@@ -9,12 +9,15 @@
 
 use crate::core::auth::{codex_auth_path, decode_jwt_claims, now_unix_secs, CodexAuth};
 use crate::core::logx;
+use crate::core::safety::ReviewBroker;
+use crate::core::vfs::VfsStore;
 use crate::net::signaling;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const OPENAI_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
@@ -37,6 +40,28 @@ pub struct AppSettings {
     pub panel_port: u16,
     pub debug_mode: bool,
     pub debug_dir: Option<String>,
+    /// "openai_skydive" | "custom_lora"
+    pub backend_mode: String,
+    pub lora_endpoint: Option<String>,
+    pub lora_api_key: Option<String>,
+    pub lora_max_steps: u32,
+    pub lora_step_delay_ms: u64,
+    /// UI theme: "auto" | "dark" | "light"
+    pub theme: String,
+    /// High-risk audit guard policy: "high_risk" | "strict" | "server_only"
+    pub safety_policy: String,
+    /// Require explicit Tab/Click approval on `computer.confirm` instead of auto-elapsing timer
+    pub confirm_explicit: bool,
+    /// Global launcher hotkey: "ctrl+alt+space" | "ctrl+shift+space" | "ctrl+space" | "none"
+    pub launcher_hotkey: String,
+    /// Play subtle audio chimes on start / stop / high-risk audit alert
+    pub sound_effects: bool,
+    /// Render visual click-ripples & CUA pointer overlay during remote execution
+    pub show_cua_cursor: bool,
+    /// Render DrawingScene & RasterInk annotations on screen
+    pub show_annotations: bool,
+    /// Allow screen annotations to remain visible in capture (`WDA_NONE`, matching official Skydive)
+    pub annotations_in_capture: bool,
 }
 
 impl Default for AppSettings {
@@ -51,8 +76,21 @@ impl Default for AppSettings {
             proxy_override: None,
             auto_refresh: true,
             panel_port: 17891,
-            debug_mode: false,
+            debug_mode: true,
             debug_dir: None,
+            backend_mode: "openai_skydive".to_string(),
+            lora_endpoint: None,
+            lora_api_key: None,
+            lora_max_steps: 20,
+            lora_step_delay_ms: 650,
+            theme: "dark".to_string(),
+            safety_policy: "high_risk".to_string(),
+            confirm_explicit: false,
+            launcher_hotkey: "ctrl+alt+space".to_string(),
+            sound_effects: true,
+            show_cua_cursor: true,
+            show_annotations: true,
+            annotations_in_capture: true,
         }
     }
 }
@@ -241,12 +279,17 @@ pub struct SharedAppState {
     pub store: Mutex<AccountStore>,
     pub live: Mutex<LiveSessionStatus>,
     pub panel_url: Mutex<Option<String>>,
+    pub vfs: Mutex<VfsStore>,
+    pub reviews: Arc<ReviewBroker>,
+    pub ui_actions: Mutex<VecDeque<String>>,
 }
 
 impl SharedAppState {
     pub fn load_or_init() -> Self {
         let mut store = AccountStore::load_or_init();
         store.bootstrap_default_codex_if_empty();
+        let data_dir = store.data_dir().to_path_buf();
+        let vfs = VfsStore::load_from_dir(data_dir);
         Self {
             store: Mutex::new(store),
             live: Mutex::new(LiveSessionStatus {
@@ -254,6 +297,25 @@ impl SharedAppState {
                 ..Default::default()
             }),
             panel_url: Mutex::new(None),
+            vfs: Mutex::new(vfs),
+            reviews: Arc::new(ReviewBroker::new()),
+            ui_actions: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    pub fn push_ui_action(&self, action: impl Into<String>) {
+        if let Ok(mut q) = self.ui_actions.lock() {
+            if q.len() < 32 {
+                q.push_back(action.into());
+            }
+        }
+    }
+
+    pub fn drain_ui_actions(&self) -> Vec<String> {
+        if let Ok(mut q) = self.ui_actions.lock() {
+            q.drain(..).collect()
+        } else {
+            Vec::new()
         }
     }
 
@@ -345,9 +407,24 @@ impl AccountStore {
         next.fps = next.fps.clamp(1, 30);
         if !matches!(
             next.reasoning.as_str(),
-            "low" | "medium" | "high" | "minimal"
+            "none" | "minimal" | "xlow" | "low" | "medium" | "high" | "xhigh" | "max"
         ) {
             next.reasoning = "low".to_string();
+        }
+        if !matches!(next.theme.as_str(), "auto" | "dark" | "light") {
+            next.theme = "dark".to_string();
+        }
+        if !matches!(
+            next.safety_policy.as_str(),
+            "high_risk" | "strict" | "server_only"
+        ) {
+            next.safety_policy = "high_risk".to_string();
+        }
+        if !matches!(
+            next.launcher_hotkey.as_str(),
+            "ctrl+alt+space" | "ctrl+shift+space" | "ctrl+space" | "none"
+        ) {
+            next.launcher_hotkey = "ctrl+alt+space".to_string();
         }
         if !matches!(
             next.strategy.as_str(),
@@ -366,6 +443,22 @@ impl AccountStore {
             .debug_dir
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if !matches!(
+            next.backend_mode.as_str(),
+            "openai_skydive" | "webrtc_lora" | "custom_lora"
+        ) {
+            next.backend_mode = "openai_skydive".to_string();
+        }
+        next.lora_endpoint = next
+            .lora_endpoint
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty());
+        next.lora_api_key = next
+            .lora_api_key
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        next.lora_max_steps = next.lora_max_steps.clamp(1, 100);
+        next.lora_step_delay_ms = next.lora_step_delay_ms.clamp(100, 10_000);
         if next.panel_port == 0 {
             next.panel_port = self.settings.panel_port;
         }

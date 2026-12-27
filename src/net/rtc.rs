@@ -43,49 +43,9 @@ type FnAudioV2 = unsafe extern "C" fn(*mut c_void, *const i16, usize) -> bool;
 type FnStatisticsV4 = unsafe extern "C" fn(*mut c_void, StatCb, *mut c_void);
 type FnDestroy = unsafe extern "C" fn(*mut c_void);
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RtcStats {
-    pub bytes_sent: u64,
-    pub frames_sent: u64,
-    pub rtt_ms: f64,
-    pub packets_sent: u64,
-}
-
-#[derive(Debug)]
-pub enum RtcEvent {
-    DataMessage(String),
-    DataChannelClosed,
-}
-
-pub struct RtcShared {
-    pub gather_done: AtomicBool,
-    pub dc_open: AtomicBool,
-    pub pc_connected: AtomicBool,
-    pub closed: AtomicBool,
-    pub stats: Mutex<RtcStats>,
-    tx: Mutex<Option<mpsc::UnboundedSender<RtcEvent>>>,
-}
-
-impl RtcShared {
-    fn new(tx: mpsc::UnboundedSender<RtcEvent>) -> Self {
-        Self {
-            gather_done: AtomicBool::new(false),
-            dc_open: AtomicBool::new(false),
-            pc_connected: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
-            stats: Mutex::new(RtcStats::default()),
-            tx: Mutex::new(Some(tx)),
-        }
-    }
-
-    fn emit(&self, ev: RtcEvent) {
-        if let Ok(guard) = self.tx.lock() {
-            if let Some(tx) = guard.as_ref() {
-                let _ = tx.send(ev);
-            }
-        }
-    }
-}
+pub use opendive_rust_media_transport::compat_rtc::{RtcStats,RtcShared,RtcEvent,RustRtcConfig,TurnLease};
+use opendive_rust_media_transport::compat_rtc::CompatRtcPeer;
+use std::time::Instant;
 
 unsafe extern "C" fn on_cb1(ctx: *mut c_void, flag: bool) {
     if ctx.is_null() {
@@ -226,7 +186,7 @@ pub fn discover_skydive_rtc_dir() -> Result<PathBuf, String> {
     )
 }
 
-pub struct RtcPeer {
+pub struct DllRtcPeer {
     _lib: Library,
     handle: *mut c_void,
     shared: Arc<RtcShared>,
@@ -244,10 +204,10 @@ pub struct RtcPeer {
     call_lock: Mutex<()>,
 }
 
-unsafe impl Send for RtcPeer {}
-unsafe impl Sync for RtcPeer {}
+unsafe impl Send for DllRtcPeer {}
+unsafe impl Sync for DllRtcPeer {}
 
-impl RtcPeer {
+impl DllRtcPeer {
     pub fn new() -> Result<(Self, mpsc::UnboundedReceiver<RtcEvent>), String> {
         let dir = discover_skydive_rtc_dir()?;
         let dll_path = dir.join("SkydiveRTC.dll");
@@ -419,11 +379,9 @@ impl RtcPeer {
     }
 }
 
-impl Drop for RtcPeer {
+impl Drop for DllRtcPeer {
     fn drop(&mut self) {
-        if let Ok(mut g) = self.shared.tx.lock() {
-            g.take();
-        }
+        self.shared.close_notifications();
         let _g = self.call_lock.lock().ok();
         if !self.handle.is_null() {
             unsafe {
@@ -438,6 +396,37 @@ impl Drop for RtcPeer {
             self.ctx_raw = ptr::null_mut();
         }
     }
+}
+
+pub enum RtcPeer { Dll(DllRtcPeer), Rust(CompatRtcPeer) }
+impl RtcPeer{
+    pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{DllRtcPeer::new().map(|(p,r)|(Self::Dll(p),r))}
+    pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        let dll=std::env::current_exe().map_err(|_|"Cannot resolve executable directory".to_owned())?.parent().ok_or_else(||"Missing executable directory".to_owned())?.join("libopus-0-c2bd8d81f45bd5e3c5a21a9271c4ffdb.dll");
+        CompatRtcPeer::new(RustRtcConfig{turn:lease,opus_dll:dll,opus_sha256:"c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871".to_owned()}).map(|(p,r)|(Self::Rust(p),r))
+    }
+    pub fn is_rust(&self)->bool{matches!(self,Self::Rust(_))}
+    pub fn close_for_retry(&self)->bool{match self{Self::Rust(p)=>p.close_for_retry(),Self::Dll(_)=>false}}
+    pub fn shared(&self)->&Arc<RtcShared>{match self{Self::Dll(p)=>p.shared(),Self::Rust(p)=>p.shared()}}
+    pub fn offer_sdp(&self)->Result<String,String>{match self{Self::Dll(p)=>p.offer_sdp(),Self::Rust(p)=>p.offer_sdp()}}
+    pub fn set_answer_sdp(&self,s:&str)->Result<(),String>{match self{Self::Dll(p)=>p.set_answer_sdp(s),Self::Rust(p)=>p.set_answer_sdp(s)}}
+    pub fn configure_video(&self,w:i32,h:i32)->bool{match self{Self::Dll(p)=>p.configure_video(w,h),Self::Rust(p)=>p.configure_video(w,h)}}
+    pub fn push_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool){match self{Self::Dll(p)=>p.push_video(hdr,body,w,h,key),Self::Rust(p)=>{let _=p.push_video_checked(hdr,body,w,h,key,Instant::now());}}}
+    pub fn push_video_checked(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->bool{match self{Self::Dll(p)=>{p.push_video(hdr,body,w,h,key);true},Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).is_ok()}}
+    pub fn submit_native_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoPending>{match self{Self::Dll(_)=>None,Self::Rust(p)=>p.submit_video(hdr,body,w,h,key,at).ok()}}
+    pub fn native_inspect_timing_bounds(&self)->Option<(std::time::Duration,std::time::Duration,std::time::Duration)>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.inspect_timing_bounds())}}
+    pub fn native_video_rate_percent(&self)->u64{match self{Self::Dll(_)=>100,Self::Rust(p)=>p.video_rate_percent()}}
+    pub fn set_native_video_codec_rate(&self,bps:u64){if let Self::Rust(p)=self{p.set_video_codec_rate(bps);}}
+    pub fn video_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::VideoTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.video_transport_stats())}}
+    pub fn push_video_receipt(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoReceipt>{match self{Self::Dll(_)=>None,Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).ok()}}
+    pub fn take_keyframe_request(&self)->bool{match self{Self::Dll(p)=>p.take_keyframe_request(),Self::Rust(p)=>p.take_keyframe_request()}}
+    pub fn audio_ready(&self)->bool{match self{Self::Dll(p)=>p.audio_ready(),Self::Rust(p)=>p.audio_ready()}}
+    pub fn push_audio_pcm16_48k_mono(&self,s:&[i16])->bool{match self{Self::Dll(p)=>p.push_audio_pcm16_48k_mono(s),Self::Rust(p)=>p.push_audio_pcm16_48k_mono(s)}}
+    pub fn send_json(&self,s:&str)->bool{match self{Self::Dll(p)=>p.send_json(s),Self::Rust(p)=>p.send_json(s)}}
+    pub fn request_stats(&self){match self{Self::Dll(p)=>p.request_stats(),Self::Rust(p)=>p.request_stats()}}
+    pub fn stats(&self)->RtcStats{match self{Self::Dll(p)=>p.stats(),Self::Rust(p)=>p.stats()}}
+    pub fn control_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::ControlTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.control_transport_stats())}}
+    pub fn audio_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::AudioTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.audio_transport_stats())}}
 }
 
 pub fn is_valid_audio_sample_count(num_samples: usize) -> bool {

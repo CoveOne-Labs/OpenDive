@@ -4,6 +4,9 @@
 
 use crate::core::accounts::{check_wham_usage, refresh_oauth_token, AppSettings, SharedAppState};
 use crate::core::logx;
+use crate::core::safety::{build_preview_audit_review, AuditDecision};
+use crate::net::lora;
+use crate::ui;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -66,6 +69,7 @@ pub fn open_in_browser(url: &str) {
 struct HttpRequest {
     method: String,
     path: String,
+    query: String,
     host: Option<String>,
     origin: Option<String>,
     body: Vec<u8>,
@@ -100,11 +104,12 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, ()> {
     let mut parts = req_line.split_whitespace();
     let method = parts.next().ok_or(())?.to_string();
     let raw_target = parts.next().ok_or(())?;
-    let path = raw_target
-        .split('?')
-        .next()
-        .unwrap_or(raw_target)
-        .to_string();
+    let (path_s, query_s) = match raw_target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (raw_target, ""),
+    };
+    let path = path_s.to_string();
+    let query = query_s.to_string();
 
     let mut content_len = 0usize;
     let mut host = None;
@@ -146,6 +151,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, ()> {
     Ok(HttpRequest {
         method,
         path,
+        query,
         host,
         origin,
         body,
@@ -246,6 +252,96 @@ struct TogglePayload {
     enabled: bool,
 }
 
+#[derive(Deserialize)]
+struct LoraProbePayload {
+    endpoint: Option<String>,
+    api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReviewDecisionPayload {
+    decision: String,
+}
+
+#[derive(Deserialize)]
+struct VfsWritePayload {
+    path: String,
+    contents: String,
+}
+
+#[derive(Deserialize)]
+struct VfsPathPayload {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct VfsPatchPayload {
+    patch: String,
+}
+
+#[derive(Deserialize)]
+struct CanvasOpenPayload {
+    id: Option<String>,
+    title: Option<String>,
+    width: Option<i32>,
+    height: Option<i32>,
+    background: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FeedbackSubmitPayload {
+    session_id: Option<String>,
+    rating: Option<String>,
+    note: String,
+}
+
+#[derive(Deserialize)]
+struct UiActionPayload {
+    action: String,
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(percent_decode(v));
+            }
+        }
+    }
+    None
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 async fn handle_connection(mut stream: TcpStream, state: Arc<SharedAppState>) -> Result<(), ()> {
     let req = read_http_request(&mut stream).await?;
 
@@ -270,21 +366,223 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<SharedAppState>) ->
             )
             .await;
         }
+        ("GET", "/assets/fonts/InterVariable.woff2") => {
+            write_response(
+                &mut stream,
+                200,
+                "OK",
+                "font/woff2",
+                ui::render::INTER_VARIABLE_WOFF2,
+            )
+            .await;
+        }
+        ("GET", "/assets/fonts/JetBrainsMono-Regular.ttf") => {
+            write_response(
+                &mut stream,
+                200,
+                "OK",
+                "font/ttf",
+                ui::render::JB_MONO_REGULAR_TTF,
+            )
+            .await;
+        }
+        ("GET", "/assets/fonts/JetBrainsMono-Medium.ttf") => {
+            write_response(
+                &mut stream,
+                200,
+                "OK",
+                "font/ttf",
+                ui::render::JB_MONO_MEDIUM_TTF,
+            )
+            .await;
+        }
         ("GET", "/api/overview") => {
             let payload = {
                 let store = state.store.lock().unwrap();
                 let live = state.live.lock().unwrap().clone();
                 let panel_url = state.panel_url();
+                let vfs = state.vfs.lock().unwrap();
                 json!({
                     "panel_url": panel_url,
                     "data_dir": store.data_dir().to_string_lossy(),
                     "live": live,
                     "settings": store.settings(),
                     "accounts": store.list_public(),
+                    "pending_reviews": state.reviews.list_pending(),
+                    "audit_history": state.reviews.list_history(),
+                    "vfs_files": vfs.list_files(None),
+                    "tasks": vfs.list_tasks(),
+                    "working_title": vfs.working_title(),
+                    "recent_sessions": vfs.recent_sessions(),
+                    "feedback": vfs.list_feedback(),
+                    "canvases": ui::canvas::canvas_manager().list_json()["canvases"],
+                    "annotations": ui::overlay::overlay().summary(),
                 })
             };
             write_json(&mut stream, 200, &payload).await;
         }
+        ("POST", "/api/reviews/preview") => {
+            let rev = build_preview_audit_review();
+            let id = state.reviews.post_async_review(rev);
+            write_json(&mut stream, 200, &json!({ "id": id, "pending_reviews": state.reviews.list_pending() })).await;
+        }
+        ("POST", path) if path.starts_with("/api/reviews/") && path.ends_with("/decide") => {
+            let id = &path["/api/reviews/".len()..path.len() - "/decide".len()];
+            match serde_json::from_slice::<ReviewDecisionPayload>(&req.body) {
+                Ok(p) => {
+                    let dec = match p.decision.as_str() {
+                        "approved_once" | "approve" | "allow" => AuditDecision::ApprovedOnce,
+                        "approved_session" | "trust" => AuditDecision::ApprovedSession,
+                        "alternative" => AuditDecision::AlternativeAccepted,
+                        "cancelled" | "cancel" => AuditDecision::Cancelled,
+                        _ => AuditDecision::Denied,
+                    };
+                    let ok = state.reviews.resolve(id, dec, "web_panel");
+                    write_json(
+                        &mut stream,
+                        200,
+                        &json!({
+                            "resolved": ok,
+                            "pending_reviews": state.reviews.list_pending(),
+                            "audit_history": state.reviews.list_history(),
+                        }),
+                    )
+                    .await;
+                }
+                Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+            }
+        }
+        ("GET", "/api/vfs/read") => {
+            let path = query_param(&req.query, "path").unwrap_or_default();
+            let res = state.vfs.lock().unwrap().read_file(&path);
+            match res {
+                Ok(entry) => write_json(&mut stream, 200, &json!({ "file": entry })).await,
+                Err(e) => write_json(&mut stream, 404, &json!({ "error": e })).await,
+            }
+        }
+        ("POST", "/api/vfs/write") => match serde_json::from_slice::<VfsWritePayload>(&req.body) {
+            Ok(p) => {
+                let res = state.vfs.lock().unwrap().write_file(&p.path, p.contents);
+                match res {
+                    Ok(entry) => {
+                        let files = state.vfs.lock().unwrap().list_files(None);
+                        write_json(&mut stream, 200, &json!({ "file": entry, "vfs_files": files })).await;
+                    }
+                    Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+                }
+            }
+            Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+        },
+        ("POST", "/api/vfs/patch") => match serde_json::from_slice::<VfsPatchPayload>(&req.body) {
+            Ok(p) => {
+                let res = state.vfs.lock().unwrap().apply_patch(&p.patch);
+                match res {
+                    Ok(changes) => {
+                        let files = state.vfs.lock().unwrap().list_files(None);
+                        write_json(&mut stream, 200, &json!({ "changes": changes, "vfs_files": files })).await;
+                    }
+                    Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+                }
+            }
+            Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+        },
+        ("POST", "/api/vfs/delete") => match serde_json::from_slice::<VfsPathPayload>(&req.body) {
+            Ok(p) => {
+                let res = state.vfs.lock().unwrap().delete_file(&p.path);
+                match res {
+                    Ok(_) => {
+                        let files = state.vfs.lock().unwrap().list_files(None);
+                        write_json(&mut stream, 200, &json!({ "deleted": true, "vfs_files": files })).await;
+                    }
+                    Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+                }
+            }
+            Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+        },
+        ("POST", "/api/vfs/reset-memory") => {
+            let res = state.vfs.lock().unwrap().reset_memory();
+            match res {
+                Ok(_) => {
+                    let payload = {
+                        let vfs = state.vfs.lock().unwrap();
+                        json!({ "reset": true, "vfs_files": vfs.list_files(None), "tasks": vfs.list_tasks() })
+                    };
+                    write_json(&mut stream, 200, &payload).await;
+                }
+                Err(e) => write_json(&mut stream, 500, &json!({ "error": e })).await,
+            }
+        }
+        ("POST", "/api/canvases/open") => {
+            let p: CanvasOpenPayload = serde_json::from_slice(&req.body).unwrap_or(CanvasOpenPayload {
+                id: None,
+                title: None,
+                width: None,
+                height: None,
+                background: None,
+            });
+            let doc = ui::canvas::canvas_manager().open_or_update(
+                p.id.as_deref(),
+                p.title.as_deref(),
+                p.width.unwrap_or(620),
+                p.height.unwrap_or(440),
+                p.background.as_deref(),
+            );
+            write_json(
+                &mut stream,
+                200,
+                &json!({ "canvas": doc, "canvases": ui::canvas::canvas_manager().list_json()["canvases"] }),
+            )
+            .await;
+        }
+        (method, path) if path.starts_with("/api/canvases/") => {
+            let rest = &path["/api/canvases/".len()..];
+            let mut segs = rest.split('/');
+            let cid = segs.next().unwrap_or("");
+            let act = segs.next();
+            match (method, act) {
+                ("DELETE", None) => {
+                    let ok = ui::canvas::canvas_manager().close_canvas(cid);
+                    write_json(&mut stream, 200, &json!({ "closed": ok, "canvases": ui::canvas::canvas_manager().list_json()["canvases"] })).await;
+                }
+                ("POST", Some("clear")) => {
+                    let ok = ui::canvas::canvas_manager().clear_canvas(cid);
+                    write_json(&mut stream, 200, &json!({ "cleared": ok, "canvases": ui::canvas::canvas_manager().list_json()["canvases"] })).await;
+                }
+                ("POST", Some("save")) => match ui::canvas::canvas_manager().save_canvas_copy(cid) {
+                    Ok(saved_path) => write_json(&mut stream, 200, &json!({ "path": saved_path })).await,
+                    Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+                },
+                _ => write_json(&mut stream, 404, &json!({ "error": "Unknown canvas action" })).await,
+            }
+        }
+        ("POST", "/api/annotations/clear") => {
+            ui::overlay::overlay().clear_annotations();
+            write_json(&mut stream, 200, &json!({ "cleared": true, "annotations": ui::overlay::overlay().summary() })).await;
+        }
+        ("POST", "/api/feedback") => match serde_json::from_slice::<FeedbackSubmitPayload>(&req.body) {
+            Ok(p) => {
+                let res = state.vfs.lock().unwrap().submit_feedback(
+                    p.session_id.unwrap_or_default(),
+                    p.rating.unwrap_or_else(|| "good".to_string()),
+                    p.note,
+                );
+                match res {
+                    Ok(entry) => {
+                        let list = state.vfs.lock().unwrap().list_feedback();
+                        write_json(&mut stream, 200, &json!({ "entry": entry, "feedback": list })).await;
+                    }
+                    Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+                }
+            }
+            Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+        },
+        ("POST", "/api/ui/action") => match serde_json::from_slice::<UiActionPayload>(&req.body) {
+            Ok(p) => {
+                state.push_ui_action(p.action);
+                write_json(&mut stream, 200, &json!({ "queued": true })).await;
+            }
+            Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
+        },
         ("POST", "/api/accounts/import") => {
             let parsed: Result<ImportPayload, _> = serde_json::from_slice(&req.body);
             match parsed {
@@ -391,6 +689,30 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<SharedAppState>) ->
                 .await;
             }
         },
+        ("POST", "/api/lora/probe") => {
+            let parsed: LoraProbePayload =
+                serde_json::from_slice(&req.body).unwrap_or(LoraProbePayload {
+                    endpoint: None,
+                    api_key: None,
+                });
+            let (ep, key, px) = {
+                let s = state.store.lock().unwrap().settings();
+                let ep = parsed
+                    .endpoint
+                    .filter(|x| !x.trim().is_empty())
+                    .or(s.lora_endpoint)
+                    .unwrap_or_default();
+                let key = parsed
+                    .api_key
+                    .filter(|x| !x.trim().is_empty())
+                    .or(s.lora_api_key);
+                (ep, key, s.proxy_override)
+            };
+            match lora::probe_lora_health(&ep, key.as_deref(), px.as_deref()).await {
+                Ok(h) => write_json(&mut stream, 200, &json!({ "health": h })).await,
+                Err(e) => write_json(&mut stream, 400, &json!({ "error": e })).await,
+            }
+        }
         ("GET", "/api/logs") => {
             let raw = std::fs::read_to_string(logx::log_path()).unwrap_or_default();
             let lines: Vec<&str> = raw.lines().rev().take(120).collect();

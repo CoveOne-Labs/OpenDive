@@ -1,8 +1,12 @@
+pub(crate) mod search_field;
 pub mod executor;
 pub mod keymap;
 pub mod protocol;
+pub(crate) mod pointer_guard;
+mod application_open;
 
-pub use executor::CommandExecutor;
+pub use executor::{snapshot_desktop_context, CommandExecutor};
 pub use protocol::{
-    build_command_results_json, now_ntp_ms, CommandAccumulator, CommandResult, ReadyCommand,
+    build_command_results_json, build_input_nack_json, now_ntp_ms, CommandAccumulator,
+    CommandResult, ReadyCommand,
 };

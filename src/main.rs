@@ -42,10 +42,18 @@ struct CliArgs {
     no_mic: bool,
     debug_mode: bool,
     debug_dir: Option<String>,
+    backend_mode: Option<String>,
+    lora_url: Option<String>,
+    lora_key: Option<String>,
+    max_steps: Option<u32>,
+    audio_file: Option<String>,
     log_path: Option<String>,
     smoke_ui_ms: Option<u64>,
     ui_screenshot: Option<String>,
     preview_error: Option<String>,
+    preview_state: Option<String>,
+    preview_theme: Option<String>,
+    preview_audit_screenshot: Option<String>,
     help: bool,
 }
 
@@ -65,6 +73,46 @@ fn parse_args() -> CliArgs {
                 if let Some(v) = args.get(i + 1) {
                     a.debug_mode = true;
                     a.debug_dir = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--backend" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.backend_mode = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--lora-url" => {
+                if let Some(v) = args.get(i + 1) {
+                    if a.backend_mode.is_none() {
+                        a.backend_mode = Some("webrtc_lora".to_string());
+                    }
+                    a.lora_url = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--webrtc-url" | "--signaling-url" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.backend_mode = Some("webrtc_lora".to_string());
+                    a.lora_url = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--lora-key" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.lora_key = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--max-steps" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.max_steps = v.parse::<u32>().ok();
+                    i += 1;
+                }
+            }
+            "--audio-file" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.audio_file = Some(v.clone());
                     i += 1;
                 }
             }
@@ -146,6 +194,24 @@ fn parse_args() -> CliArgs {
                     i += 1;
                 }
             }
+            "--preview-state" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.preview_state = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--preview-theme" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.preview_theme = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--preview-audit-screenshot" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.preview_audit_screenshot = Some(v.clone());
+                    i += 1;
+                }
+            }
             _ => {}
         }
         i += 1;
@@ -176,6 +242,10 @@ fn print_help() {
            --no-mic                   Disable microphone audio streaming\n\
            --debug                    Enable full-lifecycle debug recording (H.264 + WAV + JSONL)\n\
            --debug-dir <DIR>          Custom output directory for debug recordings (implies --debug)\n\
+           --backend <MODE>           openai_skydive | custom_lora (default from panel settings)\n\
+           --lora-url <URL>           Custom G4 LoRA server base URL (implies --backend custom_lora)\n\
+           --lora-key <KEY>           Bearer API key for custom LoRA server\n\
+           --max-steps <N>            Max visual control steps in custom_lora mode (default: 20)\n\
            --log <PATH>               Custom log file path\n\
            --smoke-ui <MS>            Open floating pill UI and auto-close after MS\n\
            --ui-screenshot <PATH.png> Save rendered UI pill screenshot\n\
@@ -191,8 +261,32 @@ fn main() {
         return;
     }
 
+    // A private console from Explorer can obscure and own focus instead of the user's app.
+    if !args.headless && !args.panel_only && args.smoke_ui_ms.is_none() {
+        #[link(name="kernel32")] extern "system" {
+            fn GetConsoleProcessList(ids:*mut u32, count:u32)->u32;
+            fn FreeConsole()->i32;
+        }
+        let mut ids=[0u32;2];
+        unsafe {if GetConsoleProcessList(ids.as_mut_ptr(),2)==1 && ids[0]==std::process::id(){FreeConsole();}}
+    }
     logx::init(args.log_path.as_deref());
     let shared = Arc::new(SharedAppState::load_or_init());
+
+    if let Some(ref audit_path) = args.preview_audit_screenshot {
+        let rev = core::safety::build_preview_audit_review();
+        let theme = args.preview_theme.as_deref().unwrap_or("dark");
+        match ui::review_modal::save_review_modal_preview_png(&rev, theme, audit_path) {
+            Ok(_) => {
+                println!("Saved audit modal preview -> {}", audit_path);
+                return;
+            }
+            Err(e) => {
+                eprintln!("Failed saving audit preview: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
 
     if args.panel_only {
         let code = run_panel_only(args, shared);
@@ -215,10 +309,16 @@ fn main() {
             smoke_ui_ms: args.smoke_ui_ms,
             ui_screenshot: args.ui_screenshot,
             preview_error: args.preview_error,
+            preview_state: args.preview_state,
+            preview_theme: args.preview_theme,
             open_panel_on_start: args.panel,
             panel_port: args.panel_port,
             debug_mode: args.debug_mode,
             debug_dir: args.debug_dir,
+            backend_mode: args.backend_mode,
+            lora_endpoint: args.lora_url,
+            lora_api_key: args.lora_key,
+            lora_max_steps: args.max_steps,
         },
         shared,
     );
@@ -280,6 +380,13 @@ fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
         proxy_override: settings.proxy_override,
         debug_mode: args.debug_mode || settings.debug_mode,
         debug_dir: args.debug_dir.or(settings.debug_dir),
+        backend_mode: args.backend_mode.unwrap_or(settings.backend_mode),
+        lora_endpoint: args.lora_url.or(settings.lora_endpoint),
+        lora_api_key: args.lora_key.or(settings.lora_api_key),
+        lora_max_steps: args.max_steps.unwrap_or(settings.lora_max_steps),
+        lora_step_delay_ms: settings.lora_step_delay_ms,
+        audio_file: args.audio_file,
+        interactive: false,
     };
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -307,8 +414,19 @@ fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
                 UiEvent::Live { session_id, status } => {
                     logx::info("STATE", &format!("Live id={} ({})", session_id, status))
                 }
+                UiEvent::TaskLabel(lbl) => logx::info("TASK", &lbl),
+                UiEvent::SafetyChecking(on) => {
+                    if on {
+                        logx::info("SAFETY", "Checking action for safety…");
+                    }
+                }
+                UiEvent::SafetyBlocked(msg) => logx::warn("SAFETY", &msg),
                 UiEvent::ActionUpdate(a) => logx::info("ACTION", &a),
                 UiEvent::AiMessage(m) => logx::info("AI", &m),
+                UiEvent::TerminalNotice{message,received}=>{
+                    logx::info("STATE",&message);
+                    received.store(true,std::sync::atomic::Ordering::Release);
+                }
                 UiEvent::Stats {
                     rtt_ms,
                     frames_sent,

@@ -10,11 +10,15 @@ keywords = ["openai", "codex", "opendive", "webrtc", "computer-use"]
 categories = ["gui", "multimedia", "os::windows-apis"]
 
 [dependencies]
+windows={version="=0.62.2",features=["Win32_Foundation","Win32_System_Com","Win32_System_Ole","Win32_System_Variant","Win32_UI_Accessibility"]}
+opendive-mf-h264-review = { path = "crates/mf_h264_review_20261224_2347" }
+opendive-rust-media-transport = { path = "crates/rust_media_transport_20261224_2251" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
+ring = "=0.17.14"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

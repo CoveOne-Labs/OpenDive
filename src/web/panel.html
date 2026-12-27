@@ -1,140 +1,156 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>OpenDive 管理面板</title>
+  <title>OpenDive · Skydive Flight Deck 控制台</title>
   <style>
+    @font-face {
+      font-family: "Inter";
+      src: url("/assets/fonts/InterVariable.woff2") format("woff2-variations"),
+           url("/assets/fonts/InterVariable.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("/assets/fonts/JetBrainsMono-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("/assets/fonts/JetBrainsMono-Medium.ttf") format("truetype");
+      font-weight: 500 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
     :root {
-      color-scheme: light dark;
-      --bg-light: #f5f7fb;
-      --bg-dark: #0f172a;
-      --surface-light: #ffffff;
-      --surface-dark: #162033;
-      --surface-2-light: #f1f5f9;
-      --surface-2-dark: #1e293b;
-      --border-light: #e2e8f0;
-      --border-dark: #2c3b52;
-      --text-light: #0f172a;
-      --text-dark: #e2e8f0;
-      --muted-light: #64748b;
-      --muted-dark: #94a3b8;
-      --brand-light: #1d63b8;
-      --brand-dark: #60a5fa;
-      --brand-text-light: #ffffff;
-      --brand-text-dark: #0b192c;
-      --ok-light: #0f766e;
-      --ok-dark: #34d399;
-      --warn-light: #b45309;
-      --warn-dark: #fbbf24;
-      --err-light: #b91c1c;
-      --err-dark: #f87171;
-      --sb-track-light: #eef2f6;
-      --sb-track-dark: #162033;
-      --sb-thumb-light: #94a3b8;
-      --sb-thumb-dark: #475569;
+      --bg: #080c15;
+      --bg-glow-1: rgba(56, 189, 248, 0.14);
+      --bg-glow-2: rgba(14, 165, 233, 0.08);
+      --surface: rgba(17, 24, 39, 0.84);
+      --surface-solid: #111827;
+      --surface-2: rgba(26, 36, 56, 0.78);
+      --surface-hover: rgba(39, 53, 82, 0.86);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --text-soft: #cbd5e1;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --accent-2: #0284c7;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --accent-text: #061321;
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --err: #fb7185;
+      --err-soft: rgba(244, 63, 94, 0.15);
+      --shadow: 0 18px 42px rgba(2, 6, 18, 0.48);
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 9px;
+      --mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, monospace;
+      --sans: "Inter", "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Source Han Sans SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif;
+    }
 
-      --bg: var(--bg-light);
-      --surface: var(--surface-light);
-      --surface-2: var(--surface-2-light);
-      --border: var(--border-light);
-      --text: var(--text-light);
-      --muted: var(--muted-light);
-      --brand: var(--brand-light);
-      --brand-text: var(--brand-text-light);
-      --ok: var(--ok-light);
-      --warn: var(--warn-light);
-      --err: var(--err-light);
-      --sb-track: var(--sb-track-light);
-      --sb-thumb: var(--sb-thumb-light);
-
-      @media (prefers-color-scheme: dark) {
-        --bg: var(--bg-dark);
-        --surface: var(--surface-dark);
-        --surface-2: var(--surface-2-dark);
-        --border: var(--border-dark);
-        --text: var(--text-dark);
-        --muted: var(--muted-dark);
-        --brand: var(--brand-dark);
-        --brand-text: var(--brand-text-dark);
-        --ok: var(--ok-dark);
-        --warn: var(--warn-dark);
-        --err: var(--err-dark);
-        --sb-track: var(--sb-track-dark);
-        --sb-thumb: var(--sb-thumb-dark);
-      }
-
-      @supports (color: light-dark(white, black)) {
-        --bg: light-dark(var(--bg-light), var(--bg-dark));
-        --surface: light-dark(var(--surface-light), var(--surface-dark));
-        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
-        --border: light-dark(var(--border-light), var(--border-dark));
-        --text: light-dark(var(--text-light), var(--text-dark));
-        --muted: light-dark(var(--muted-light), var(--muted-dark));
-        --brand: light-dark(var(--brand-light), var(--brand-dark));
-        --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
-        --ok: light-dark(var(--ok-light), var(--ok-dark));
-        --warn: light-dark(var(--warn-light), var(--warn-dark));
-        --err: light-dark(var(--err-light), var(--err-dark));
-        --sb-track: light-dark(var(--sb-track-light), var(--sb-track-dark));
-        --sb-thumb: light-dark(var(--sb-thumb-light), var(--sb-thumb-dark));
-      }
-
-      accent-color: var(--brand);
-      scrollbar-color: var(--sb-thumb) var(--sb-track);
+    html[data-theme="light"] {
+      --bg: #eef3f9;
+      --bg-glow-1: rgba(29, 114, 216, 0.10);
+      --bg-glow-2: rgba(14, 165, 233, 0.07);
+      --surface: rgba(255, 255, 255, 0.88);
+      --surface-solid: #ffffff;
+      --surface-2: rgba(241, 245, 251, 0.92);
+      --surface-hover: rgba(226, 234, 246, 0.95);
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #0f172a;
+      --text-soft: #334155;
+      --muted: #64748b;
+      --accent: #1d63b8;
+      --accent-2: #0284c7;
+      --accent-soft: rgba(29, 99, 184, 0.10);
+      --accent-text: #ffffff;
+      --ok: #0f766e;
+      --ok-soft: rgba(15, 118, 110, 0.10);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.10);
+      --err: #be123c;
+      --err-soft: rgba(190, 18, 60, 0.10);
+      --shadow: 0 14px 36px rgba(15, 23, 42, 0.09);
     }
 
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-      background: var(--bg);
+      min-block-size: 100vh;
+      font-family: var(--sans);
+      font-optical-sizing: auto;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      font-kerning: normal;
       color: var(--text);
+      background:
+        radial-gradient(900px 460px at 8% -5%, var(--bg-glow-1), transparent 65%),
+        radial-gradient(760px 420px at 92% 4%, var(--bg-glow-2), transparent 60%),
+        var(--bg);
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
 
-    .wrap {
-      max-inline-size: 1180px;
+    .shell {
+      max-inline-size: 1280px;
       margin: 0 auto;
-      padding: 20px 20px 44px;
+      padding: 20px 22px 48px;
     }
 
-    header {
+    /* Top Flight Bar */
+    .topbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(18px);
       margin-block-end: 18px;
     }
+
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 13px;
     }
-    .logo {
-      inline-size: 38px;
-      block-size: 38px;
-      border-radius: 12px;
-      background: var(--brand);
-      color: var(--brand-text);
+    .blossom-mark {
+      inline-size: 42px;
+      block-size: 42px;
+      border-radius: 14px;
+      background: linear-gradient(145deg, rgba(146,227,252,0.22), rgba(38,129,245,0.24));
+      border: 1px solid rgba(99, 211, 251, 0.36);
       display: grid;
       place-items: center;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.25);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
       font-weight: 700;
-      font-size: 17px;
       letter-spacing: -0.02em;
     }
-    h1 {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 700;
-    }
-    .subtitle {
-      font-size: 12.5px;
+    .brand-sub {
+      font-size: 12px;
       color: var(--muted);
     }
-    .header-actions {
+
+    .top-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -144,11 +160,11 @@
     .live-pill {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 5px 12px;
+      gap: 8px;
+      padding: 6px 13px;
       border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
       font-size: 12.5px;
       font-weight: 600;
     }
@@ -158,48 +174,108 @@
       border-radius: 50%;
       background: var(--muted);
     }
-    .dot.live { background: #10b981; }
-    .dot.conn { background: var(--brand); }
-    .dot.err { background: var(--err); }
+    .dot.live { background: #10b981; box-shadow: 0 0 0 4px rgba(16,185,129,0.22); }
+    .dot.conn { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+    .dot.err { background: var(--err); box-shadow: 0 0 0 4px var(--err-soft); }
 
+    /* Navigation Tabs */
+    .nav-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 15px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      margin-block-end: 18px;
+    }
+    .tab-btn {
+      flex: 1;
+      min-inline-size: 132px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 14px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: all 0.16s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--surface-2); }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.34);
+    }
+    .tab-badge {
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--err);
+      color: #fff;
+      display: none;
+    }
+    .tab-badge.show { display: inline-block; }
+
+    .tab-panel { display: none; animation: fadeIn 0.18s ease; }
+    .tab-panel.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+    /* Cards & Grids */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
-      margin-block-end: 18px;
+      margin-block-end: 16px;
     }
     .kpi {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 16px;
+      border-radius: 16px;
+      padding: 15px 17px;
+      backdrop-filter: blur(12px);
     }
-    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
     .kpi-val {
-      font-size: 20px;
+      font-size: 21px;
       font-weight: 700;
       margin-block-start: 4px;
+      letter-spacing: -0.02em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); margin-block-start: 2px; }
 
     .grid-2 {
       display: grid;
-      grid-template-columns: 1.2fr 1fr;
+      grid-template-columns: 1.15fr 1fr;
       gap: 16px;
-      margin-block-end: 18px;
+      margin-block-end: 16px;
     }
-    @media (max-width: 900px) {
-      .grid-2 { grid-template-columns: 1fr; }
+    .grid-vfs {
+      display: grid;
+      grid-template-columns: 290px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 920px) {
+      .grid-2, .grid-vfs { grid-template-columns: 1fr; }
     }
 
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-      margin-block-end: 18px;
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      margin-block-end: 16px;
+      backdrop-filter: blur(16px);
+      box-shadow: var(--shadow);
     }
     .card h2 {
       margin: 0 0 12px;
@@ -210,441 +286,729 @@
       justify-content: space-between;
       gap: 8px;
     }
-
-    .dropzone {
-      border: 1.5px dashed var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      text-align: center;
-      background: var(--surface-2);
-      cursor: pointer;
-      transition: border-color 0.15s ease;
-    }
-    .dropzone:hover, .dropzone.over { border-color: var(--brand); }
-    .dropzone p { margin: 0; font-size: 13.5px; font-weight: 600; }
-    .dropzone small { color: var(--muted); font-size: 12px; }
-
-    textarea, input[type="text"], input[type="number"], select {
-      inline-size: 100%;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      font: inherit;
-      font-size: 13px;
-    }
-    textarea {
-      min-block-size: 86px;
-      resize: vertical;
-      font-family: ui-monospace, Consolas, monospace;
-      margin-block-start: 10px;
+    .card-desc {
+      margin: -6px 0 14px;
+      font-size: 12.5px;
+      color: var(--muted);
     }
 
-    .row {
+    /* High-Risk Live Pending Banner */
+    .review-alert {
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      background: linear-gradient(135deg, rgba(244, 63, 94, 0.14), rgba(245, 158, 11, 0.12));
+      border-radius: 16px;
+      padding: 16px 18px;
+      margin-block-end: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .review-alert.critical {
+      border-color: rgba(244, 63, 94, 0.6);
+      box-shadow: 0 0 0 1px rgba(244, 63, 94, 0.25), 0 16px 36px rgba(244, 63, 94, 0.14);
+    }
+    .review-head {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
       align-items: center;
-      margin-block-start: 10px;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .code-strip {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: rgba(6, 10, 18, 0.65);
+      border: 1px solid var(--border);
+      color: #93c5fd;
+      word-break: break-all;
+    }
+    html[data-theme="light"] .code-strip {
+      background: #edf2f8;
+      color: #1d4ed8;
     }
 
+    /* Buttons & Inputs */
     button {
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       background: var(--surface-2);
       color: var(--text);
-      border-radius: 9px;
-      padding: 7px 12px;
+      border-radius: 10px;
+      padding: 7px 13px;
       font: inherit;
       font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
+      transition: all 0.14s ease;
     }
-    button:hover { border-color: var(--brand); }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button:hover { background: var(--surface-hover); border-color: var(--accent); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.primary {
-      background: var(--brand);
-      border-color: var(--brand);
-      color: var(--brand-text);
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
     }
-    button.danger { color: var(--err); }
-    button.sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+    button.primary:hover { filter: brightness(1.08); }
+    button.danger {
+      color: var(--err);
+      border-color: rgba(244, 63, 94, 0.38);
+      background: var(--err-soft);
+    }
+    button.danger:hover { background: #e11d48; color: #fff; border-color: #e11d48; }
+    button.ok {
+      color: var(--ok);
+      border-color: rgba(52, 211, 153, 0.36);
+      background: var(--ok-soft);
+    }
+    button.sm { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
 
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px 12px;
+    input[type="text"], input[type="url"], input[type="password"], input[type="number"], select, textarea {
+      inline-size: 100%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.14s ease;
     }
-    .field label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-block-end: 4px;
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    textarea {
+      min-block-size: 92px;
+      resize: vertical;
+      font-family: var(--mono);
+      font-size: 12.5px;
     }
+
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 10px; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 13px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-block-end: 4px; font-weight: 600; }
     .check-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
       font-size: 13px;
-      margin-block-start: 6px;
+      margin-block-start: 8px;
+      cursor: pointer;
     }
+    .check-row input { inline-size: 16px; block-size: 16px; accent-color: var(--accent); }
 
-    /* Responsive semantic table per modern-web-guidance */
-    .table-wrapper {
-      overflow: auto;
-      max-inline-size: 100%;
-      max-block-size: min(520px, 70vh);
-      container-type: inline-size;
-      border: 1px solid var(--border);
-      border-radius: 12px;
+    /* Quick Launcher Chips */
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
     }
-    .table-wrapper:focus-visible {
-      outline: 2px solid var(--brand);
-      outline-offset: 2px;
+    @media (max-width: 820px) {
+      .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    table {
-      inline-size: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      font-size: 13px;
-      --label-2: "套餐 / 状态";
-      --label-3: "5h / 7d 订阅额度";
-      --label-4: "凭证信息";
-      --label-5: "操作";
-    }
-    caption.sr-only {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    thead {
-      position: sticky;
-      inset-block-start: 0;
-      z-index: 2;
-      background: var(--surface-2);
-    }
-    th, td {
+    .quick-tile {
       text-align: start;
-      padding: 10px 12px;
-      border-block-end: 1px solid var(--border);
-      vertical-align: middle;
+      align-items: flex-start;
+      padding: 14px 16px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
-    thead th {
-      font-size: 12px;
-      color: var(--muted);
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    tbody th {
-      position: sticky;
-      inset-inline-start: 0;
-      z-index: 1;
-      background: var(--surface);
-      font-weight: 600;
-      min-inline-size: 185px;
-    }
-    tbody tr:last-child th,
-    tbody tr:last-child td { border-block-end: none; }
+    .quick-tile strong { font-size: 13.5px; color: var(--text); white-space: normal; line-height: 1.35; }
+    .quick-tile span { font-size: 12px; color: var(--muted); font-weight: 400; white-space: normal; line-height: 1.45; }
 
-    @container (width < 760px) {
-      table, thead, tbody, tr, th, td { display: block; }
-      thead { display: none; }
-      tbody tr {
-        margin: 10px;
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        overflow: hidden;
-      }
-      tbody th {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: 2;
-        background: var(--surface-2);
-      }
-      td { border-block-end: 1px solid var(--border); }
-      td:nth-child(2)::before { content: var(--label-2) "："; color: var(--muted); font-weight: 600; margin-inline-end: 6px; }
-      td:nth-child(3)::before { content: var(--label-3) "："; color: var(--muted); font-weight: 600; display: block; margin-block-end: 4px; }
-      td:nth-child(4)::before { content: var(--label-4) "："; color: var(--muted); font-weight: 600; margin-inline-end: 6px; }
-      td:nth-child(5)::before { content: var(--label-5) "："; color: var(--muted); font-weight: 600; display: block; margin-block-end: 6px; }
-    }
-
+    /* Badges & Tables */
     .badge {
       display: inline-flex;
       align-items: center;
-      padding: 2px 8px;
+      gap: 4px;
+      padding: 2px 9px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 700;
       border: 1px solid var(--border);
       background: var(--surface-2);
-      margin-inline-end: 4px;
     }
-    .badge.ok { color: var(--ok); }
-    .badge.warn { color: var(--warn); }
-    .badge.err { color: var(--err); }
-    .badge.active { background: var(--brand); border-color: var(--brand); color: var(--brand-text); }
+    .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: rgba(52,211,153,0.3); }
+    .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: rgba(251,191,36,0.3); }
+    .badge.err { color: var(--err); background: var(--err-soft); border-color: rgba(244,63,94,0.34); }
+    .badge.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
-    .bar-wrap { min-inline-size: 170px; }
-    .bar-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 11.5px;
-      margin-block: 3px;
-    }
-    .bar-track {
-      flex: 1;
-      block-size: 7px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      overflow: hidden;
+    .table-wrap {
+      overflow: auto;
       border: 1px solid var(--border);
+      border-radius: 13px;
+      max-block-size: 460px;
     }
-    .bar-fill {
-      block-size: 100%;
-      background: var(--brand);
-      border-radius: 999px;
+    table { inline-size: 100%; border-collapse: collapse; font-size: 13px; }
+    thead { position: sticky; inset-block-start: 0; background: var(--surface-solid); z-index: 2; }
+    th, td { padding: 10px 12px; text-align: start; border-block-end: 1px solid var(--border); vertical-align: middle; }
+    thead th { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+    tbody tr:last-child td { border-block-end: none; }
+    tbody tr:hover { background: rgba(56, 189, 248, 0.04); }
+
+    .bar-wrap { min-inline-size: 165px; }
+    .bar-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; margin-block: 3px; }
+    .bar-track { flex: 1; block-size: 7px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+    .bar-fill { block-size: 100%; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #0284c7); }
+    .bar-fill.high { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+    .bar-fill.full { background: linear-gradient(90deg, #fb7185, #e11d48); }
+
+    .dropzone {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 13px;
+      padding: 18px;
+      text-align: center;
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: all 0.16s ease;
     }
-    .bar-fill.high { background: var(--warn); }
-    .bar-fill.full { background: var(--err); }
+    .dropzone:hover, .dropzone.over { border-color: var(--accent); background: var(--accent-soft); }
+    .dropzone p { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+    .dropzone small { color: var(--muted); font-size: 12px; }
 
-    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }
-    .err-note { font-size: 11.5px; color: var(--err); margin-block-start: 3px; max-inline-size: 240px; }
-
-    .toast {
-      position: fixed;
-      inset-block-end: 18px;
-      inset-inline-end: 18px;
-      max-inline-size: 420px;
-      background: var(--surface);
-      border: 1px solid var(--brand);
-      color: var(--text);
-      padding: 10px 14px;
-      border-radius: 11px;
-      font-size: 13px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-      z-index: 50;
-      display: none;
+    /* VFS File List */
+    .vfs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-block-size: 380px;
+      overflow: auto;
     }
-    .toast.show { display: block; }
+    .vfs-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      cursor: pointer;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+    .vfs-item.active, .vfs-item:hover { border-color: var(--accent); background: var(--accent-soft); }
 
+    /* Rating pills */
+    .rating-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 10px; }
+    .rating-btn { padding: 11px; border-radius: 11px; font-size: 13px; }
+    .rating-btn.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+    .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
     pre.logs {
       margin: 10px 0 0;
-      padding: 12px;
-      border-radius: 10px;
-      background: #0b1220;
+      padding: 13px;
+      border-radius: 12px;
+      background: #060a12;
       color: #cbd5e1;
-      color-scheme: dark;
-      accent-color: var(--brand);
-      font-family: ui-monospace, Consolas, monospace;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
       font-size: 12px;
-      max-block-size: 320px;
+      max-block-size: 360px;
       overflow: auto;
       white-space: pre-wrap;
       word-break: break-all;
     }
+
+    /* Native Modal Dialogs */
+    dialog {
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      background: var(--surface-solid);
+      color: var(--text);
+      padding: 22px;
+      max-inline-size: min(470px, 92vw);
+      inline-size: 100%;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+    }
+    dialog::backdrop { background: rgba(4, 8, 18, 0.65); backdrop-filter: blur(5px); }
+    dialog h3 { margin: 0 0 8px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+    dialog p { margin: 0 0 14px; font-size: 13.5px; color: var(--muted); }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 14px; }
+
+    .toast {
+      position: fixed;
+      inset-block-end: 20px;
+      inset-inline-end: 20px;
+      max-inline-size: 420px;
+      background: var(--surface-solid);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      z-index: 60;
+      display: none;
+    }
+    .toast.show { display: block; }
 
     footer {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       gap: 8px;
-      font-size: 12.5px;
+      font-size: 12px;
       color: var(--muted);
       padding-block-start: 6px;
     }
-    footer a { color: var(--brand); text-decoration: none; font-weight: 600; }
-    footer a:hover { text-decoration: underline; }
-
-    /* Native modal dialog per modern-web-guidance */
-    dialog {
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      background: var(--surface);
-      color: var(--text);
-      padding: 20px;
-      max-inline-size: min(420px, 92vw);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
-    }
-    dialog:modal {
-      overscroll-behavior: contain;
-    }
-    dialog::backdrop {
-      background: rgba(15, 23, 42, 0.55);
-      overflow: hidden;
-      overscroll-behavior: contain;
-    }
-    dialog h1 { font-size: 17px; margin: 0 0 8px; }
-    dialog p { margin: 0 0 16px; font-size: 13.5px; color: var(--muted); }
-    .dialog-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
-
-    @supports not (scrollbar-color: auto) {
-      .table-wrapper, pre.logs { scrollbar-width: auto; }
-      .table-wrapper::-webkit-scrollbar, pre.logs::-webkit-scrollbar { width: 10px; height: 10px; }
-      .table-wrapper::-webkit-scrollbar-thumb, pre.logs::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: 6px; }
-      .table-wrapper::-webkit-scrollbar-track, pre.logs::-webkit-scrollbar-track { background: var(--sb-track); }
-    }
+    footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
+  <div class="shell">
+    <header class="topbar">
       <div class="brand">
-        <div class="logo">OD</div>
+        <div class="blossom-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2.5C13.8 2.5 15 4.4 15.8 5.8C17.4 5.9 19.6 6.4 20.4 8C21.2 9.6 20 11.4 19.4 12.8C20.2 14.2 21.1 16.1 20.2 17.6C19.3 19.1 17.1 19 15.6 19.1C14.7 20.5 13.7 22 12 22C10.3 22 9.3 20.5 8.4 19.1C6.9 19 4.7 19.1 3.8 17.6C2.9 16.1 3.8 14.2 4.6 12.8C4 11.4 2.8 9.6 3.6 8C4.4 6.4 6.6 5.9 8.2 5.8C9 4.4 10.2 2.5 12 2.5Z" fill="url(#blg)" stroke="#bae6fd" stroke-width="1"/>
+            <circle cx="12" cy="12.2" r="3" fill="#ffffff" fill-opacity="0.88"/>
+            <defs>
+              <linearGradient id="blg" x1="12" y1="2" x2="12" y2="22" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#9BE3FB"/>
+                <stop offset="0.55" stop-color="#37A7FB"/>
+                <stop offset="1" stop-color="#2681F5"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
         <div>
-          <h1>OpenDive 管理面板</h1>
-          <div class="subtitle">CPA / Codex 订阅池管理 · 自动续期与故障切换 · 仅限本机 127.0.0.1 访问</div>
+          <h1>OpenDive · Skydive Flight Deck</h1>
+          <div class="brand-sub">对齐官方 Skydive 全量工具 · 高危操作安全审核 · 标注/画布/VFS/CPA 多账号控制台</div>
         </div>
       </div>
-      <div class="header-actions">
+      <div class="top-actions">
         <span class="live-pill"><span id="live-dot" class="dot"></span><span id="live-text">Idle</span></span>
-        <button type="button" id="btn-scan-quick">扫描本机 Codex / CPA</button>
+        <button type="button" id="btn-theme-toggle">切换明暗</button>
+        <button type="button" id="btn-preview-audit" class="danger">测试高危审核弹窗</button>
         <button type="button" id="btn-check-all" class="primary">检测全部额度</button>
       </div>
     </header>
 
-    <section class="kpi-grid">
-      <div class="kpi"><div class="kpi-label">可用订阅 / 总数</div><div class="kpi-val" id="kpi-count">0 / 0</div></div>
-      <div class="kpi"><div class="kpi-label">当前默认账号</div><div class="kpi-val" id="kpi-active">未选择</div></div>
-      <div class="kpi"><div class="kpi-label">多账号路由策略</div><div class="kpi-val" id="kpi-strategy">failover</div></div>
-      <div class="kpi"><div class="kpi-label">数据存储目录</div><div class="kpi-val" id="kpi-dir" style="font-size:13px;font-weight:600;margin-block-start:9px">—</div></div>
+    <nav class="nav-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="overview">总览与高危审核 <span id="badge-pending" class="tab-badge">0</span></button>
+      <button type="button" class="tab-btn" data-tab="accounts">订阅账号池</button>
+      <button type="button" class="tab-btn" data-tab="vfs">任务笔记与 VFS</button>
+      <button type="button" class="tab-btn" data-tab="canvas">画布与屏幕标注</button>
+      <button type="button" class="tab-btn" data-tab="settings">安全策略与设置</button>
+      <button type="button" class="tab-btn" data-tab="feedback">反馈与诊断日志</button>
+    </nav>
+
+    <!-- TAB 1: Overview & High-Risk Audit -->
+    <section id="tab-overview" class="tab-panel active">
+      <div id="pending-reviews-host"></div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">当前任务标题 (TaskPill)</div>
+          <div class="kpi-val" id="kpi-task" style="font-size:16px">待命</div>
+          <div class="kpi-sub" id="kpi-last-action">等待指令或语音</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">安全审核策略</div>
+          <div class="kpi-val" id="kpi-safety">高危弹窗审核</div>
+          <div class="kpi-sub" id="kpi-audit-count">累计审核 0 次</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">可用订阅 / 账号池</div>
+          <div class="kpi-val" id="kpi-count">0 / 0</div>
+          <div class="kpi-sub" id="kpi-active">未选择</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">实时工具状态</div>
+          <div class="kpi-val" id="kpi-tools">0 标注 · 0 画布</div>
+          <div class="kpi-sub" id="kpi-vfs-count">VFS 0 份文件</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>官方 Skydive 原生弹窗与工具快捷入口</span>
+          <span class="mono">原生 Win32 浮窗实时联动</span>
+        </h2>
+        <div class="quick-grid">
+          <button type="button" class="quick-tile" data-ui-act="test_audit">
+            <strong>🛡️ 预览高危审核弹窗</strong>
+            <span>模拟 ClickPause / 高危删除确认卡片与目标瞄准环</span>
+          </button>
+          <button type="button" class="quick-tile" data-ui-act="open_notes">
+            <strong>📝 任务笔记 (TaskNotes)</strong>
+            <span>打开置顶 VFS 记忆与任务笔记独立弹窗</span>
+          </button>
+          <button type="button" class="quick-tile" data-ui-act="open_canvas">
+            <strong>🎨 协作画布 (.skydivecanvas)</strong>
+            <span>新建可绘制、可入画的 Skydive 交互画布窗</span>
+          </button>
+          <button type="button" class="quick-tile" data-ui-act="clear_annotations">
+            <strong>🧹 清除屏幕标注 (Clear)</strong>
+            <span>清空当前全屏 DrawingScene 与 RasterInk 墨迹</span>
+          </button>
+          <button type="button" class="quick-tile" data-ui-act="open_feedback">
+            <strong>💬 会话反馈 (Feedback)</strong>
+            <span>打开原生反馈与 Session ID 诊断提交窗</span>
+          </button>
+          <button type="button" class="quick-tile" data-ui-act="stop_session">
+            <strong>⏹ 立即停止当前会话</strong>
+            <span>终止远程控制并释放全部键鼠与审核队列</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>高危操作审核审计日志 (High-Risk Audit Log)</span>
+          <span class="mono">涵盖 confirm / Guardian Safety / 本地高危守卫</span>
+        </h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>风险级别 / 来源</th>
+                <th>操作与说明</th>
+                <th>指令预览</th>
+                <th>审核结果</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody">
+              <tr><td colspan="4" style="text-align:center;color:var(--muted);padding:24px">暂无高危操作审核记录 — 点击上方「测试高危审核弹窗」可立即体验</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
-    <div class="grid-2">
-      <section class="card" style="margin-block-end:0">
-        <h2>CPA / Codex 订阅导入</h2>
-        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="点击或拖拽上传 CPA 或 Codex JSON 文件">
-          <p>拖拽或点击选择 <code>codex-*.json</code> / <code>auth.json</code>（支持多选）</p>
-          <small>兼容 CLIProxyAPI 平铺格式、Codex CLI 嵌套格式、JSON 数组与 NDJSON，自动过滤非 Codex 通道</small>
-          <input id="file-input" type="file" accept=".json,application/json" multiple hidden>
+    <!-- TAB 2: Account Pool -->
+    <section id="tab-accounts" class="tab-panel">
+      <div class="grid-2">
+        <div class="card" style="margin:0">
+          <h2>CPA / Codex 订阅导入</h2>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button">
+            <p>拖拽或点击选择 <code>codex-*.json</code> / <code>auth.json</code>（支持多选）</p>
+            <small>兼容 CLIProxyAPI 平铺格式、Codex CLI 嵌套格式、JSON 数组与 NDJSON</small>
+            <input id="file-input" type="file" accept=".json,application/json" multiple hidden>
+          </div>
+          <textarea id="paste-json" style="margin-block-start:10px" placeholder='直接粘贴 CPA / Codex auth.json 内容…'></textarea>
+          <div class="row">
+            <button type="button" id="btn-import-paste" class="primary">导入粘贴内容</button>
+            <button type="button" id="btn-scan-quick">扫描本机 Codex / CPA</button>
+          </div>
+          <div class="row">
+            <input id="custom-dir" type="text" placeholder="可选：自定义 CPA auth-dir 目录路径" style="flex:1">
+            <button type="button" id="btn-scan-dir">扫描目录</button>
+          </div>
         </div>
-        <textarea id="paste-json" placeholder='也可以直接粘贴单个或多个 CPA / Codex auth.json 内容，例如 {"type":"codex","access_token":"eyJ...","refresh_token":"rt_...","account_id":"..."}'></textarea>
-        <div class="row">
-          <button type="button" id="btn-import-paste" class="primary">导入粘贴内容</button>
-          <input id="custom-dir" type="text" placeholder="可选：自定义 CPA auth-dir 目录路径" style="flex:1;min-inline-size:180px">
-          <button type="button" id="btn-scan-dir">扫描目录</button>
-        </div>
-      </section>
-
-      <section class="card" style="margin-block-end:0">
-        <h2>会话与网络参数</h2>
-        <div class="form-grid">
-          <div class="field">
-            <label for="set-model">模型</label>
-            <input id="set-model" type="text" value="sd-fast">
-          </div>
-          <div class="field">
-            <label for="set-reasoning">推理强度</label>
-            <select id="set-reasoning">
-              <option value="low">low（快速/省额）</option>
-              <option value="medium">medium（均衡）</option>
-              <option value="high">high（深度）</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="set-fps">推流帧率（FPS）</label>
-            <input id="set-fps" type="number" min="1" max="30" value="8">
-          </div>
+        <div class="card" style="margin:0">
+          <h2>路由策略与数据目录</h2>
           <div class="field">
             <label for="set-strategy">多账号调度策略</label>
             <select id="set-strategy">
               <option value="failover">failover（默认优先，429/401 自动切换）</option>
-              <option value="round_robin">round_robin（多账号轮询）</option>
-              <option value="pinned">pinned（仅锁定默认账号）</option>
+              <option value="round_robin">round_robin（多账号健康轮询）</option>
+              <option value="pinned">pinned（锁定默认单账号）</option>
             </select>
           </div>
+          <label class="check-row"><input id="set-autorefresh" type="checkbox" checked> Token 过期或 401 时自动通过 refresh_token 续期</label>
+          <div class="field" style="margin-block-start:12px">
+            <label>本地存储目录（脱敏持久化，前端绝不回显明文 Token）</label>
+            <div class="code-strip" id="kpi-dir">—</div>
+          </div>
+          <div class="row">
+            <button type="button" class="primary btn-save-all">保存调度策略</button>
+          </div>
         </div>
-        <div class="field" style="margin-block-start:10px">
-          <label for="set-proxy">代理覆盖（留空自动探测系统代理与 TUN；填 <code>direct</code> 强制直连）</label>
-          <input id="set-proxy" type="text" placeholder="例如 http://127.0.0.1:7890 或留空自动">
-        </div>
-        <label class="check-row"><input id="set-autorefresh" type="checkbox" checked> Token 过期或 401 时自动通过 refresh_token 续期</label>
-        <label class="check-row"><input id="set-mic" type="checkbox" checked> 新会话默认开启 48 kHz 麦克风语音流</label>
-        <label class="check-row"><input id="set-debug" type="checkbox"> 开启 Debug 全生命周期录制（保存推流 H.264 视频、48 kHz WAV 音频与完整 JSONL 交互）</label>
-        <div class="field" style="margin-block-start:8px">
-          <label for="set-debug-dir">Debug 录制目录（留空默认存至数据目录下的 <code>recordings\</code>）</label>
-          <input id="set-debug-dir" type="text" placeholder="例如 D:\opendive_recordings 或留空自动">
-        </div>
-        <div class="row">
-          <button type="button" id="btn-save-settings" class="primary">保存配置</button>
-        </div>
-      </section>
-    </div>
+      </div>
 
-    <section class="card">
-      <h2>
-        <span>已导入订阅账号池</span>
-        <span class="mono" id="acct-hint">前端永不回显明文 Token</span>
-      </h2>
-      <div tabindex="0" role="region" aria-labelledby="accounts-caption" class="table-wrapper">
-        <table>
-          <caption id="accounts-caption" class="sr-only">OpenDive 已导入的 Codex 与 CPA 订阅账号列表</caption>
-          <thead>
-            <tr>
-              <th scope="col">账号 / 来源</th>
-              <th scope="col">套餐 / 状态</th>
-              <th scope="col">5h / 7d 订阅额度</th>
-              <th scope="col">凭证信息</th>
-              <th scope="col">操作</th>
-            </tr>
-          </thead>
-          <tbody id="acct-tbody">
-            <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">正在加载账号池…</td></tr>
-          </tbody>
-        </table>
+      <div class="card">
+        <h2>
+          <span>已导入订阅账号池</span>
+          <span class="mono">按 account_id 多工作空间隔离</span>
+        </h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>账号 / 来源</th>
+                <th>套餐 / 状态</th>
+                <th>5h / 7d 实时额度</th>
+                <th>凭证信息</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="acct-tbody">
+              <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">正在加载账号池…</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <details id="log-details">
-        <summary style="cursor:pointer;font-weight:700;font-size:14.5px">本地脱敏诊断日志（点击展开）</summary>
-        <div class="row">
-          <button type="button" id="btn-refresh-logs" class="sm">刷新日志</button>
-          <span class="mono" id="log-path"></span>
+    <!-- TAB 3: Task Notes & VFS -->
+    <section id="tab-vfs" class="tab-panel">
+      <div class="card">
+        <h2>
+          <span>本地沙箱 VFS 与任务记忆（Official Skydive VFS 对齐）</span>
+          <div class="row" style="margin:0">
+            <button type="button" id="btn-vfs-patch-open" class="sm">应用 VFSPatch…</button>
+            <button type="button" id="btn-vfs-reset" class="sm danger">清空记忆…</button>
+          </div>
+        </h2>
+        <p class="card-desc">支持 <code>preferences.md</code>、<code>memory.md</code>、<code>task&lt;N&gt;/notes.md</code> 以及官方 <code>*** Begin Patch ... *** End Patch</code> 事务补丁，自动隔离宿主机文件系统。</p>
+        <div class="grid-vfs">
+          <div>
+            <div class="row" style="margin:0 0 10px">
+              <input id="vfs-new-path" type="text" placeholder="新建路径如 task1/notes.md" style="flex:1">
+              <button type="button" id="btn-vfs-create" class="sm primary">新建</button>
+            </div>
+            <div id="vfs-list" class="vfs-list"></div>
+          </div>
+          <div>
+            <div class="row" style="margin:0 0 8px;justify-content:space-between">
+              <strong id="vfs-cur-path" class="mono">请选择左侧文件</strong>
+              <div class="row" style="margin:0">
+                <button type="button" id="btn-vfs-save" class="sm primary">保存文件</button>
+                <button type="button" id="btn-vfs-delete" class="sm danger">删除文件</button>
+              </div>
+            </div>
+            <textarea id="vfs-editor" style="min-block-size:320px" placeholder="点击左侧 VFS 文件查看或编辑内容…"></textarea>
+          </div>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>任务生命周期记录 (Tasks)</h2>
+        <div id="tasks-list" class="mono">暂无任务记录</div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Canvas & Annotations -->
+    <section id="tab-canvas" class="tab-panel">
+      <div class="grid-2">
+        <div class="card" style="margin:0">
+          <h2>
+            <span>交互画布工作区 (.skydivecanvas)</span>
+            <button type="button" id="btn-open-canvas" class="sm primary">新建画布窗口</button>
+          </h2>
+          <p class="card-desc">对应官方 <code>CanvasWindowWindows</code> 与 <code>canvas.list</code> 工具，窗口默认对推流画面可见，支持鼠标手绘与导出 <code>.skydivecanvas</code> + PNG。</p>
+          <div class="row" style="margin-block-end:12px">
+            <input id="canvas-title" type="text" placeholder="画布标题（例如：架构草图）" style="flex:1">
+          </div>
+          <div id="canvas-list" class="vfs-list"></div>
+        </div>
+        <div class="card" style="margin:0">
+          <h2>
+            <span>屏幕标注与墨迹层 (DrawingScene &amp; RasterInk)</span>
+            <button type="button" id="btn-clear-ann" class="sm danger">清除全部标注</button>
+          </h2>
+          <p class="card-desc">实时显示模型通过 <code>box / rect / circle / arc / line / platter / label / ink(pen..pen7, text1, bg)</code> 在屏幕叠加层上绘制的图元。</p>
+          <div id="ann-summary" class="code-strip">加载中…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Safety & Settings -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="grid-2">
+        <div class="card" style="margin:0">
+          <h2>🛡️ 高危操作安全审核与交互体验</h2>
+          <div class="form-grid">
+            <div class="field">
+              <label for="set-safety-policy">本地高危操作审核策略</label>
+              <select id="set-safety-policy">
+                <option value="high_risk">高危弹窗审核（推荐 · Shift+Del / 高危终端命令 / 支付删除页）</option>
+                <option value="strict">严格全量审核（额外审核 Delete / Ctrl+W 等）</option>
+                <option value="server_only">仅服务端 Confirm / Guardian 审核</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="set-theme">客户端浮窗与弹窗主题</label>
+              <select id="set-theme">
+                <option value="dark">暗夜玻璃 (Midnight Obsidian)</option>
+                <option value="light">瓷白通透 (Porcelain Mist)</option>
+                <option value="auto">跟随 Windows 深浅色</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="set-hotkey">全局唤起快捷键 (Launcher Shortcut)</label>
+              <select id="set-hotkey">
+                <option value="ctrl+alt+space">Ctrl + Alt + Space（推荐，不冲突中文输入法）</option>
+                <option value="ctrl+shift+space">Ctrl + Shift + Space</option>
+                <option value="ctrl+space">Ctrl + Space</option>
+                <option value="none">禁用全局快捷键</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="set-reasoning">默认推理强度 (Reasoning Effort)</label>
+              <select id="set-reasoning">
+                <option value="low">low（极速/省额）</option>
+                <option value="medium">medium（均衡）</option>
+                <option value="high">high（深度推理）</option>
+                <option value="xhigh">xhigh（极限深度）</option>
+              </select>
+            </div>
+          </div>
+          <label class="check-row"><input id="set-confirm-explicit" type="checkbox"> 服务端 <code>confirm</code> 必须人工点击或按 Tab 确认（禁用倒计时自动放行）</label>
+          <label class="check-row"><input id="set-sound" type="checkbox" checked> 开启启动 / 结束 / 高危审核提示音效</label>
+          <label class="check-row"><input id="set-cua-cursor" type="checkbox" checked> 显示远程点击波纹与 CUA 光标视觉反馈</label>
+          <label class="check-row"><input id="set-show-ann" type="checkbox" checked> 启用全屏 DrawingScene / RasterInk 视觉标注叠加层</label>
+          <label class="check-row"><input id="set-ann-capture" type="checkbox" checked> 允许标注叠加层进入推流画面（对齐官方 <code>WDA_NONE</code> 自检机制）</label>
+          <div class="row"><button type="button" class="primary btn-save-all">保存全部配置</button></div>
+        </div>
+
+        <div class="card" style="margin:0">
+          <h2>⚡ 推理后端、网络代理与录制</h2>
+          <div class="field" style="margin-block-end:10px">
+            <label for="set-backend">推理后端模式</label>
+            <select id="set-backend">
+              <option value="openai_skydive">OpenAI Skydive（原生 WebRTC · Codex 账号池）</option>
+              <option value="webrtc_lora">自建 Omni LoRA（原生 WebRTC · /realtime/sd + TURN）</option>
+              <option value="custom_lora">自建 LoRA 调试回退（HTTP 单帧模式）</option>
+            </select>
+          </div>
+          <div id="lora-box" style="padding:11px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2);margin-block-end:10px">
+            <div class="field">
+              <label for="set-lora-endpoint">服务端地址（自动拼接 <code>/realtime/sd</code>）</label>
+              <input id="set-lora-endpoint" type="url" placeholder="https://xxx.trycloudflare.com">
+            </div>
+            <div class="form-grid" style="margin-block-start:8px">
+              <div class="field">
+                <label for="set-lora-key">API Key</label>
+                <input id="set-lora-key" type="password" autocomplete="off" placeholder="sk-opendive-...">
+              </div>
+              <div class="field">
+                <label>最大步数 / 步间延时 (ms)</label>
+                <div style="display:flex;gap:6px">
+                  <input id="set-lora-steps" type="number" min="1" max="100" value="20">
+                  <input id="set-lora-delay" type="number" min="100" max="10000" value="650">
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" id="btn-probe-lora" class="sm">测试后端连通性</button>
+              <span id="lora-probe-status" class="mono"></span>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="set-model">模型名称</label>
+              <input id="set-model" type="text" value="sd-fast">
+            </div>
+            <div class="field">
+              <label for="set-fps">推流帧率 (FPS)</label>
+              <input id="set-fps" type="number" min="1" max="30" value="8">
+            </div>
+          </div>
+          <div class="field" style="margin-block-start:9px">
+            <label for="set-proxy">代理覆盖（留空自动探测；填 <code>direct</code> 强制直连）</label>
+            <input id="set-proxy" type="text" placeholder="http://127.0.0.1:7890 或留空">
+          </div>
+          <label class="check-row"><input id="set-mic" type="checkbox" checked> 新会话默认开启 48 kHz 麦克风语音流</label>
+          <label class="check-row"><input id="set-debug" type="checkbox"> 开启 Debug 全生命周期录制（H.264 + WAV + JSONL）</label>
+          <div class="field" style="margin-block-start:8px">
+            <label for="set-debug-dir">Debug 录制目录（留空存至数据目录 recordings\）</label>
+            <input id="set-debug-dir" type="text" placeholder="例如 D:\opendive_recordings">
+          </div>
+          <div class="row"><button type="button" class="primary btn-save-all">保存全部配置</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Feedback & Logs -->
+    <section id="tab-feedback" class="tab-panel">
+      <div class="grid-2">
+        <div class="card" style="margin:0">
+          <h2>提交会话反馈 (Feedback for Skydive)</h2>
+          <div class="field">
+            <label for="fb-session">关联历史会话</label>
+            <div style="display:flex;gap:8px">
+              <select id="fb-session" style="flex:1"></select>
+              <button type="button" id="btn-fb-copy" class="sm">复制 ID</button>
+            </div>
+          </div>
+          <div class="rating-grid">
+            <button type="button" id="fb-good" class="rating-btn selected">👍 运行良好 (Worked well)</button>
+            <button type="button" id="fb-bad" class="rating-btn">👎 需要改进 (Needs improvement)</button>
+          </div>
+          <textarea id="fb-note" placeholder="描述遇到的问题、误点击、高危审核体验或改进建议…"></textarea>
+          <div class="row">
+            <button type="button" id="btn-fb-submit" class="primary">保存反馈记录</button>
+            <span class="mono">仅本地脱敏归档，不上传音视频</span>
+          </div>
+        </div>
+        <div class="card" style="margin:0">
+          <h2>已保存反馈历史</h2>
+          <div id="fb-history" class="vfs-list"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>本地脱敏诊断日志</span>
+          <div class="row" style="margin:0">
+            <span class="mono" id="log-path"></span>
+            <button type="button" id="btn-refresh-logs" class="sm">刷新日志</button>
+          </div>
+        </h2>
         <pre id="log-box" class="logs">点击“刷新日志”加载最近 120 行日志…</pre>
-      </details>
+      </div>
     </section>
 
     <footer>
-      <span><a href="https://github.com/MARYCOMPLEX/OpenDive" target="_blank" rel="noopener noreferrer">OpenDive</a> · 纯 Rust 高性能 Skydive 客户端（单文件内嵌面板）</span>
-      <span>社区致谢：<a href="https://linux.do/" target="_blank" rel="noopener noreferrer">Linux DO 社区</a></span>
+      <span><a href="https://github.com/MARYCOMPLEX/OpenDive" target="_blank" rel="noopener noreferrer">OpenDive</a> · 纯 Rust 高性能 Skydive 客户端 · 仅限 127.0.0.1 回环访问</span>
+      <span>完整对齐官方 Skydive 确认门 / Guardian 审核 / Drawing / Ink / Canvas / VFS 协议</span>
     </footer>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-    <h1 id="confirm-title">确认删除该订阅账号？</h1>
-    <p id="confirm-body">将仅从 OpenDive 本地账号池移除，不会删除原 ~/.codex 或 CPA 原始文件。</p>
+  <!-- High-Risk Confirmation Dialog (Delete Account / Reset Memory) -->
+  <dialog id="confirm-dialog">
+    <h3 id="confirm-title">🛡️ 高危操作确认</h3>
+    <p id="confirm-body">请确认是否继续执行该不可逆操作。</p>
     <form method="dialog" class="dialog-actions">
       <button type="submit" value="cancel" autofocus>取消</button>
-      <button type="submit" value="delete" class="danger">确认删除</button>
+      <button type="submit" value="confirm" class="danger" id="confirm-ok-btn">确认执行</button>
+    </form>
+  </dialog>
+
+  <!-- Official VFSPatch Dialog -->
+  <dialog id="patch-dialog">
+    <h3>应用官方 VFSPatch 事务补丁</h3>
+    <p>请输入标准 <code>*** Begin Patch ... *** End Patch</code> 格式补丁：</p>
+    <textarea id="patch-input" style="min-block-size:180px" placeholder="*** Begin Patch
+*** Update File: memory.md
+@@
+ # OpenDive Memory
++新增记忆条目
+*** End Patch"></textarea>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel">取消</button>
+      <button type="submit" value="apply" class="primary">原子应用补丁</button>
     </form>
   </dialog>
 
   <script>
-    let currentAccounts = [];
-    let pendingDeleteId = null;
-
     const $ = (id) => document.getElementById(id);
-    const toastEl = $('toast');
+    let currentAccounts = [];
+    let currentVfsPath = null;
+    let currentSettings = {};
+    let fbRating = 'good';
+    let pendingModalAction = null;
     let toastTimer = null;
 
-    function showToast(msg) {
-      toastEl.textContent = msg;
-      toastEl.classList.add('show');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 4200);
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     }
-
+    function showToast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+    }
     async function api(path, opts = {}) {
       const res = await fetch(path, {
         headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
@@ -655,118 +1019,295 @@
       return data;
     }
 
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        $('tab-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'feedback') loadLogs();
+      });
+    });
+
+    function applyThemeVisual(theme) {
+      const dark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    }
+
+    $('btn-theme-toggle').addEventListener('click', async () => {
+      const cur = document.documentElement.getAttribute('data-theme');
+      const next = cur === 'dark' ? 'light' : 'dark';
+      applyThemeVisual(next);
+      $('set-theme').value = next;
+      await saveSettings();
+    });
+
     function fmtExpiry(exp) {
       if (!exp) return '未知有效期';
       const diff = exp - Math.floor(Date.now() / 1000);
       if (diff <= 0) return '已过期';
-      const d = Math.floor(diff / 86400);
-      const h = Math.floor((diff % 86400) / 3600);
-      const m = Math.floor((diff % 3600) / 60);
-      if (d > 0) return `剩余 ${d}天${h}小时`;
-      if (h > 0) return `剩余 ${h}小时${m}分`;
-      return `剩余 ${m}分钟`;
+      const d = Math.floor(diff / 86400), h = Math.floor((diff % 86400) / 3600), m = Math.floor((diff % 3600) / 60);
+      return d > 0 ? `剩余 ${d}天${h}时` : (h > 0 ? `剩余 ${h}时${m}分` : `剩余 ${m}分`);
     }
-
     function fmtReset(sec) {
       if (sec == null) return '';
-      const d = Math.floor(sec / 86400);
-      const h = Math.floor((sec % 86400) / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      if (d > 0) return `${d}d${h}h后重置`;
-      if (h > 0) return `${h}h${m}m后重置`;
-      return `${m}m后重置`;
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+      return d > 0 ? `${d}d${h}h` : (h > 0 ? `${h}h${m}m` : `${m}m`);
     }
-
-    function statusBadge(st) {
-      const map = {
-        ready: ['可用', 'ok'],
-        expiring: ['即将过期', 'warn'],
-        expired: ['已过期', 'err'],
-        cooldown: ['429 冷却中', 'warn'],
-        quota_full: ['额度已满', 'err'],
-        disabled: ['已停用', ''],
-      };
-      const [label, cls] = map[st] || [st, ''];
-      return `<span class="badge ${cls}">${esc(label)}</span>`;
-    }
-
-    function esc(s) {
-      return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[c]));
-    }
-
     function renderBar(name, pct, resetSec) {
       if (pct == null) return '';
       const p = Math.max(0, Math.min(100, Math.round(pct)));
       const cls = p >= 95 ? 'full' : (p >= 75 ? 'high' : '');
-      return `<div class="bar-row">
-        <span style="min-inline-size:24px">${name}</span>
-        <div class="bar-track"><div class="bar-fill ${cls}" style="inline-size:${p}%"></div></div>
-        <span style="min-inline-size:34px;text-align:end;font-weight:600">${p}%</span>
-        <span class="mono" style="font-size:11px">${esc(fmtReset(resetSec))}</span>
-      </div>`;
+      return `<div class="bar-row"><span style="min-inline-size:24px">${name}</span><div class="bar-track"><div class="bar-fill ${cls}" style="inline-size:${p}%"></div></div><span style="min-inline-size:32px;text-align:end;font-weight:700">${p}%</span><span class="mono" style="font-size:11px">${esc(fmtReset(resetSec))}</span></div>`;
     }
 
-    function renderAccounts(accounts) {
-      currentAccounts = accounts || [];
-      const tbody = $('acct-tbody');
-      const readyCount = currentAccounts.filter((a) => a.enabled && a.status === 'ready').length;
-      $('kpi-count').textContent = `${readyCount} / ${currentAccounts.length}`;
-      const act = currentAccounts.find((a) => a.is_active);
-      $('kpi-active').textContent = act ? act.label : '未选择（回退 ~/.codex）';
+    function renderPendingReviews(list) {
+      const host = $('pending-reviews-host');
+      const badge = $('badge-pending');
+      const n = (list || []).length;
+      badge.textContent = String(n);
+      badge.classList.toggle('show', n > 0);
+      if (!n) { host.innerHTML = ''; return; }
+      host.innerHTML = list.map((r) => `
+        <div class="review-alert ${r.risk_level === 'critical' ? 'critical' : ''}">
+          <div class="review-head">
+            <div>
+              <span class="badge err">${esc(r.risk_level.toUpperCase())}</span>
+              <span class="badge warn">${esc(r.source)}</span>
+              <strong style="margin-inline-start:6px;font-size:15px">${esc(r.title)}</strong>
+            </div>
+            <div class="row" style="margin:0">
+              <button type="button" class="sm danger" data-rev-dec="denied" data-rev-id="${esc(r.id)}">拦截取消 (Esc)</button>
+              <button type="button" class="sm primary" data-rev-dec="${r.alternative_label ? 'alternative' : 'approved_once'}" data-rev-id="${esc(r.id)}">${esc(r.alternative_label || r.allow_label)}</button>
+            </div>
+          </div>
+          <div style="font-size:13px;color:var(--text-soft)">${esc(r.detail)}</div>
+          <div class="code-strip">${esc(r.command_preview)}</div>
+        </div>`).join('');
+    }
 
-      if (!currentAccounts.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">账号池为空 — 拖拽 CPA / Codex JSON 或点击右上角「扫描本机 Codex / CPA」一键导入</td></tr>';
+    $('pending-reviews-host').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-rev-id]');
+      if (!btn) return;
+      try {
+        const res = await api(`/api/reviews/${encodeURIComponent(btn.dataset.revId)}/decide`, {
+          method: 'POST',
+          body: JSON.stringify({ decision: btn.dataset.revDec }),
+        });
+        renderPendingReviews(res.pending_reviews);
+        renderAuditHistory(res.audit_history);
+        showToast('已提交审核决定');
+      } catch (err) { showToast('审核提交失败: ' + err.message); }
+    });
+
+    function renderAuditHistory(list) {
+      const items = list || [];
+      $('kpi-audit-count').textContent = `累计审核 ${items.length} 次`;
+      const tbody = $('audit-tbody');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:24px">暂无高危操作审核记录 — 点击上方「测试高危审核弹窗」可立即体验</td></tr>';
         return;
       }
-
-      tbody.innerHTML = currentAccounts.map((a) => {
-        const quotaHtml = a.quota
-          ? `<div class="bar-wrap">${renderBar('5h', a.quota.primary_used_percent, a.quota.primary_reset_after_secs)}${renderBar('7d', a.quota.secondary_used_percent, a.quota.secondary_reset_after_secs)}</div>`
-          : '<span class="mono">未检测（点“测额”获取实时 5h/7d 额度）</span>';
-        const errHtml = a.last_error ? `<div class="err-note">${esc(a.last_error)}</div>` : '';
-        const acctShort = a.account_id ? a.account_id.slice(0, 8) + '…' : '—';
+      tbody.innerHTML = items.slice(0, 30).map((a) => {
+        const rcls = a.risk_level === 'critical' ? 'err' : (a.risk_level === 'high' ? 'warn' : 'ok');
+        const dcls = (a.decision === 'denied' || a.decision === 'cancelled' || a.decision === 'timed_out') ? 'err' : 'ok';
         return `<tr>
-          <th scope="row">
-            <div>${esc(a.label)} ${a.is_active ? '<span class="badge active">默认</span>' : ''}</div>
-            <div class="mono">${esc(a.source)} · ID ${esc(acctShort)}</div>
-            ${errHtml}
-          </th>
-          <td>
-            <span class="badge">${esc((a.plan_type || 'unknown').toUpperCase())}</span>
-            ${statusBadge(a.status)}
-          </td>
-          <td>${quotaHtml}</td>
-          <td>
-            <div class="mono">${esc(a.token_preview)}</div>
-            <div class="mono">${esc(fmtExpiry(a.exp_unix))} · ${a.has_refresh_token ? '支持自动续期' : '无 Refresh'}</div>
-          </td>
-          <td>
-            <div class="row" style="margin:0">
-              ${!a.is_active ? `<button type="button" class="sm" data-act="activate" data-id="${esc(a.id)}">设为默认</button>` : ''}
-              <button type="button" class="sm" data-act="check" data-id="${esc(a.id)}">测额</button>
-              ${a.has_refresh_token ? `<button type="button" class="sm" data-act="refresh" data-id="${esc(a.id)}">续期</button>` : ''}
-              <button type="button" class="sm" data-act="toggle" data-id="${esc(a.id)}" data-enabled="${!a.enabled}">${a.enabled ? '停用' : '启用'}</button>
-              <button type="button" class="sm danger" data-act="delete" data-id="${esc(a.id)}" data-label="${esc(a.label)}">删除</button>
-            </div>
-          </td>
+          <td><span class="badge ${rcls}">${esc(a.risk_level)}</span><div class="mono" style="margin-top:3px">${esc(a.source)}</div></td>
+          <td><strong>${esc(a.title)}</strong><div style="font-size:12px;color:var(--muted)">${esc(a.detail.slice(0, 90))}</div></td>
+          <td><span class="mono">${esc(a.command_preview)}</span></td>
+          <td><span class="badge ${dcls}">${esc(a.decision)}</span><div class="mono">${esc(a.decided_by)}</div></td>
         </tr>`;
       }).join('');
     }
 
-    function renderLive(live) {
-      if (!live) return;
-      const dot = $('live-dot');
-      dot.className = 'dot ' + (live.state === 'Live' ? 'live' : live.state === 'Connecting' ? 'conn' : live.state === 'Error' ? 'err' : '');
-      let txt = live.state || 'Idle';
-      if (live.active_account) txt += ' · ' + live.active_account;
-      if (live.rtt_ms > 0.5) txt += ` · ${Math.round(live.rtt_ms)}ms`;
-      $('live-text').textContent = txt;
+    function renderAccounts(accounts) {
+      currentAccounts = accounts || [];
+      const ready = currentAccounts.filter((a) => a.enabled && a.status === 'ready').length;
+      $('kpi-count').textContent = `${ready} / ${currentAccounts.length}`;
+      const act = currentAccounts.find((a) => a.is_active);
+      $('kpi-active').textContent = act ? act.label : '回退 ~/.codex';
+      const tbody = $('acct-tbody');
+      if (!currentAccounts.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">账号池为空 — 拖拽 CPA / Codex JSON 或点击「扫描本机 Codex / CPA」</td></tr>';
+        return;
+      }
+      tbody.innerHTML = currentAccounts.map((a) => {
+        const q = a.quota ? `<div class="bar-wrap">${renderBar('5h', a.quota.primary_used_percent, a.quota.primary_reset_after_secs)}${renderBar('7d', a.quota.secondary_used_percent, a.quota.secondary_reset_after_secs)}</div>` : '<span class="mono">未检测</span>';
+        const scls = a.status === 'ready' ? 'ok' : (a.status === 'expired' || a.status === 'quota_full' ? 'err' : 'warn');
+        return `<tr>
+          <td><strong>${esc(a.label)}</strong> ${a.is_active ? '<span class="badge active">默认</span>' : ''}<div class="mono">${esc(a.source)}</div>${a.last_error ? `<div style="font-size:11.5px;color:var(--err)">${esc(a.last_error)}</div>` : ''}</td>
+          <td><span class="badge">${esc((a.plan_type || 'unknown').toUpperCase())}</span> <span class="badge ${scls}">${esc(a.status)}</span></td>
+          <td>${q}</td>
+          <td><div class="mono">${esc(a.token_preview)}</div><div class="mono">${esc(fmtExpiry(a.exp_unix))}</div></td>
+          <td><div class="row" style="margin:0">
+            ${!a.is_active ? `<button type="button" class="sm" data-act="activate" data-id="${esc(a.id)}">默认</button>` : ''}
+            <button type="button" class="sm" data-act="check" data-id="${esc(a.id)}">测额</button>
+            ${a.has_refresh_token ? `<button type="button" class="sm" data-act="refresh" data-id="${esc(a.id)}">续期</button>` : ''}
+            <button type="button" class="sm" data-act="toggle" data-id="${esc(a.id)}" data-enabled="${!a.enabled}">${a.enabled ? '停用' : '启用'}</button>
+            <button type="button" class="sm danger" data-act="delete" data-id="${esc(a.id)}" data-label="${esc(a.label)}">删除</button>
+          </div></td>
+        </tr>`;
+      }).join('');
     }
+
+    function renderVfs(files, tasks) {
+      const list = files || [];
+      $('kpi-vfs-count').textContent = `VFS ${list.length} 份文件`;
+      $('vfs-list').innerHTML = list.map((f) => `
+        <div class="vfs-item ${currentVfsPath === f.path ? 'active' : ''}" data-vfs-path="${esc(f.path)}">
+          <span>${esc(f.path)}</span>
+          <span class="mono">${f.size_bytes}B</span>
+        </div>`).join('') || '<div class="mono">暂无文件</div>';
+      const tlist = tasks || [];
+      $('tasks-list').innerHTML = tlist.length ? tlist.map((t) => `<span class="badge">${esc(t.id)}: ${esc(t.title)} (${esc(t.state)})</span>`).join(' ') : '暂无任务记录';
+    }
+
+    async function openVfsFile(path) {
+      try {
+        const res = await api('/api/vfs/read?path=' + encodeURIComponent(path));
+        currentVfsPath = res.file.path;
+        $('vfs-cur-path').textContent = res.file.path;
+        $('vfs-editor').value = res.file.contents || '';
+        document.querySelectorAll('.vfs-item').forEach((el) => el.classList.toggle('active', el.dataset.vfsPath === currentVfsPath));
+      } catch (e) { showToast('读取失败: ' + e.message); }
+    }
+
+    $('vfs-list').addEventListener('click', (e) => {
+      const item = e.target.closest('.vfs-item[data-vfs-path]');
+      if (item) openVfsFile(item.dataset.vfsPath);
+    });
+    $('btn-vfs-create').addEventListener('click', async () => {
+      const path = $('vfs-new-path').value.trim();
+      if (!path) return showToast('请输入文件路径，如 task1/notes.md');
+      try {
+        const res = await api('/api/vfs/write', { method: 'POST', body: JSON.stringify({ path, contents: `# ${path}\n\n` }) });
+        $('vfs-new-path').value = '';
+        renderVfs(res.vfs_files, []);
+        openVfsFile(res.file.path);
+        showToast('已创建 VFS 文件: ' + res.file.path);
+      } catch (e) { showToast('创建失败: ' + e.message); }
+    });
+    $('btn-vfs-save').addEventListener('click', async () => {
+      if (!currentVfsPath) return showToast('请先选择 VFS 文件');
+      try {
+        const res = await api('/api/vfs/write', { method: 'POST', body: JSON.stringify({ path: currentVfsPath, contents: $('vfs-editor').value }) });
+        renderVfs(res.vfs_files, []);
+        showToast('已保存 ' + currentVfsPath);
+      } catch (e) { showToast('保存失败: ' + e.message); }
+    });
+    $('btn-vfs-delete').addEventListener('click', async () => {
+      if (!currentVfsPath) return;
+      openConfirm('确认删除 VFS 文件？', `即将永久删除沙箱文件 ${currentVfsPath}。`, '确认删除', async () => {
+        const res = await api('/api/vfs/delete', { method: 'POST', body: JSON.stringify({ path: currentVfsPath }) });
+        currentVfsPath = null;
+        $('vfs-cur-path').textContent = '请选择左侧文件';
+        $('vfs-editor').value = '';
+        renderVfs(res.vfs_files, []);
+        showToast('已删除文件');
+      });
+    });
+    $('btn-vfs-reset').addEventListener('click', () => {
+      openConfirm('🛡️ 高危操作确认 · 清空全部记忆', '将清空 memory.md 及所有 task*/notes.md 任务笔记（保留 preferences.md），无法撤销。', '确认清空记忆', async () => {
+        const res = await api('/api/vfs/reset-memory', { method: 'POST', body: '{}' });
+        renderVfs(res.vfs_files, res.tasks);
+        showToast('记忆已重置');
+      });
+    });
+
+    const patchDialog = $('patch-dialog');
+    $('btn-vfs-patch-open').addEventListener('click', () => patchDialog.showModal());
+    patchDialog.addEventListener('close', async () => {
+      if (patchDialog.returnValue !== 'apply') return;
+      patchDialog.returnValue = '';
+      try {
+        const res = await api('/api/vfs/patch', { method: 'POST', body: JSON.stringify({ patch: $('patch-input').value }) });
+        renderVfs(res.vfs_files, []);
+        showToast('补丁应用成功: ' + (res.changes || []).join(', '));
+      } catch (e) { showToast('补丁失败: ' + e.message); }
+    });
+
+    function renderCanvasesAndAnn(canvases, ann) {
+      const cl = canvases || [];
+      const ac = ann?.count || 0;
+      $('kpi-tools').textContent = `${ac} 标注 · ${cl.length} 画布`;
+      $('canvas-list').innerHTML = cl.length ? cl.map((c) => `
+        <div class="vfs-item" style="cursor:default">
+          <div><strong>${esc(c.title)}</strong> <span class="mono">(${esc(c.id)})</span></div>
+          <div class="row" style="margin:0">
+            <button type="button" class="sm" data-cv-act="save" data-cv-id="${esc(c.id)}">保存</button>
+            <button type="button" class="sm" data-cv-act="clear" data-cv-id="${esc(c.id)}">清空</button>
+            <button type="button" class="sm danger" data-cv-act="close" data-cv-id="${esc(c.id)}">关闭</button>
+          </div>
+        </div>`).join('') : '<div class="mono">暂无已打开的 .skydivecanvas 窗口</div>';
+      $('ann-summary').textContent = JSON.stringify(ann || { count: 0 }, null, 2);
+    }
+
+    $('btn-open-canvas').addEventListener('click', async () => {
+      const title = $('canvas-title').value.trim() || 'Skydive Canvas';
+      const res = await api('/api/canvases/open', { method: 'POST', body: JSON.stringify({ title }) });
+      renderCanvasesAndAnn(res.canvases, null);
+      showToast('已打开协作画布: ' + title);
+    });
+    $('canvas-list').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-cv-act]');
+      if (!btn) return;
+      const id = btn.dataset.cvId, act = btn.dataset.cvAct;
+      try {
+        if (act === 'close') await api('/api/canvases/' + encodeURIComponent(id), { method: 'DELETE' });
+        else if (act === 'clear') await api('/api/canvases/' + encodeURIComponent(id) + '/clear', { method: 'POST', body: '{}' });
+        else if (act === 'save') {
+          const r = await api('/api/canvases/' + encodeURIComponent(id) + '/save', { method: 'POST', body: '{}' });
+          showToast('已保存画布到: ' + r.path);
+        }
+        loadOverview(false);
+      } catch (err) { showToast('画布操作失败: ' + err.message); }
+    });
+    $('btn-clear-ann').addEventListener('click', async () => {
+      const res = await api('/api/annotations/clear', { method: 'POST', body: '{}' });
+      renderCanvasesAndAnn([], res.annotations);
+      showToast('已清除全部屏幕标注');
+    });
+
+    function renderFeedbackAndSessions(sessions, feedback) {
+      const sel = $('fb-session');
+      const cur = sel.value;
+      const list = sessions || [];
+      sel.innerHTML = list.length
+        ? list.map((s) => `<option value="${esc(s.session_id)}">${esc(s.session_id)} · ${esc((s.prompt || '无提示词').slice(0, 32))}</option>`).join('')
+        : '<option value="local">(暂无历史会话 · local)</option>';
+      if (cur && list.some((s) => s.session_id === cur)) sel.value = cur;
+      const fbs = feedback || [];
+      $('fb-history').innerHTML = fbs.length ? fbs.map((f) => `
+        <div class="vfs-item" style="flex-direction:column;align-items:flex-start;gap:4px;cursor:default">
+          <div><span class="badge ${f.rating === 'good' ? 'ok' : 'err'}">${f.rating === 'good' ? '运行良好' : '需要改进'}</span> <span class="mono">${esc(f.session_id)}</span></div>
+          <div style="font-family:var(--sans);font-size:13px;color:var(--text-soft)">${esc(f.note)}</div>
+        </div>`).join('') : '<div class="mono">暂无已提交的反馈</div>';
+    }
+
+    $('fb-good').addEventListener('click', () => { fbRating = 'good'; $('fb-good').classList.add('selected'); $('fb-bad').classList.remove('selected'); });
+    $('fb-bad').addEventListener('click', () => { fbRating = 'bad'; $('fb-bad').classList.add('selected'); $('fb-good').classList.remove('selected'); });
+    $('btn-fb-copy').addEventListener('click', () => { navigator.clipboard?.writeText($('fb-session').value); showToast('已复制 Session ID'); });
+    $('btn-fb-submit').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/feedback', { method: 'POST', body: JSON.stringify({ session_id: $('fb-session').value, rating: fbRating, note: $('fb-note').value }) });
+        $('fb-note').value = '';
+        renderFeedbackAndSessions([], res.feedback);
+        showToast('感谢反馈，已保存至本地归档');
+      } catch (e) { showToast('提交失败: ' + e.message); }
+    });
 
     function applySettingsToForm(s) {
       if (!s) return;
+      currentSettings = s;
+      applyThemeVisual(s.theme || 'dark');
+      const mode = s.backend_mode || 'openai_skydive';
+      $('set-backend').value = mode;
+      $('set-lora-endpoint').value = s.lora_endpoint || '';
+      $('set-lora-key').value = s.lora_api_key || '';
+      $('set-lora-steps').value = s.lora_max_steps || 20;
+      $('set-lora-delay').value = s.lora_step_delay_ms || 650;
+      $('lora-box').style.display = (mode === 'custom_lora' || mode === 'webrtc_lora') ? 'block' : 'none';
       $('set-model').value = s.model || 'sd-fast';
       $('set-reasoning').value = s.reasoning || 'low';
       $('set-fps').value = s.fps || 8;
@@ -776,108 +1317,26 @@
       $('set-mic').checked = !!s.enable_mic;
       $('set-debug').checked = !!s.debug_mode;
       $('set-debug-dir').value = s.debug_dir || '';
-      $('kpi-strategy').textContent = s.strategy || 'failover';
+      $('set-safety-policy').value = s.safety_policy || 'high_risk';
+      $('set-theme').value = s.theme || 'dark';
+      $('set-hotkey').value = s.launcher_hotkey || 'ctrl+alt+space';
+      $('set-confirm-explicit').checked = !!s.confirm_explicit;
+      $('set-sound').checked = s.sound_effects !== false;
+      $('set-cua-cursor').checked = s.show_cua_cursor !== false;
+      $('set-show-ann').checked = s.show_annotations !== false;
+      $('set-ann-capture').checked = s.annotations_in_capture !== false;
+      const spMap = { high_risk: '高危弹窗审核', strict: '严格全量审核', server_only: '仅服务端确认' };
+      $('kpi-safety').textContent = spMap[s.safety_policy] || s.safety_policy;
     }
 
-    async function loadOverview(updateForm = true) {
-      try {
-        const data = await api('/api/overview');
-        $('kpi-dir').textContent = data.data_dir || '—';
-        renderLive(data.live);
-        renderAccounts(data.accounts);
-        if (updateForm) applySettingsToForm(data.settings);
-      } catch (e) {
-        showToast('加载状态失败: ' + e.message);
-      }
-    }
-
-    async function importFiles(fileList) {
-      const files = [];
-      for (const f of fileList) {
-        files.push({ name: f.name, content: await f.text() });
-      }
-      if (!files.length) return;
-      try {
-        const res = await api('/api/accounts/import', {
-          method: 'POST',
-          body: JSON.stringify({ files }),
-        });
-        renderAccounts(res.accounts);
-        const s = res.summary;
-        let msg = `导入完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`;
-        if (s.warnings && s.warnings.length) msg += '（' + s.warnings[0] + '）';
-        showToast(msg);
-      } catch (e) {
-        showToast('导入失败: ' + e.message);
-      }
-    }
-
-    const dz = $('dropzone');
-    const fi = $('file-input');
-    dz.addEventListener('click', () => fi.click());
-    dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
-    fi.addEventListener('change', () => { importFiles(fi.files); fi.value = ''; });
-    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
-    dz.addEventListener('dragleave', () => dz.classList.remove('over'));
-    dz.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dz.classList.remove('over');
-      if (e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files);
-    });
-
-    $('btn-import-paste').addEventListener('click', async () => {
-      const raw = $('paste-json').value.trim();
-      if (!raw) return showToast('请先粘贴 CPA / Codex JSON 内容');
-      try {
-        const res = await api('/api/accounts/import', {
-          method: 'POST',
-          body: JSON.stringify({ raw, source: 'paste' }),
-        });
-        renderAccounts(res.accounts);
-        const s = res.summary;
-        let msg = `导入完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`;
-        if (s.warnings && s.warnings.length) msg += '（' + s.warnings[0] + '）';
-        showToast(msg);
-        if (s.imported > 0 || s.updated > 0) $('paste-json').value = '';
-      } catch (e) {
-        showToast('导入失败: ' + e.message);
-      }
-    });
-
-    async function doScan(customDir) {
-      try {
-        const res = await api('/api/accounts/scan', {
-          method: 'POST',
-          body: JSON.stringify({ custom_dir: customDir || null }),
-        });
-        renderAccounts(res.accounts);
-        const s = res.summary;
-        showToast(`扫描完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`);
-      } catch (e) {
-        showToast('扫描失败: ' + e.message);
-      }
-    }
-    $('btn-scan-quick').addEventListener('click', () => doScan(null));
-    $('btn-scan-dir').addEventListener('click', () => doScan($('custom-dir').value.trim()));
-
-    $('btn-check-all').addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '检测中…';
-      try {
-        const res = await api('/api/accounts/check-all', { method: 'POST', body: '{}' });
-        renderAccounts(res.accounts);
-        showToast(`已检测 ${res.checked} 个账号` + (res.errors.length ? `，${res.errors.length} 个失败` : ''));
-      } catch (e) {
-        showToast('批量检测失败: ' + e.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '检测全部额度';
-      }
-    });
-
-    $('btn-save-settings').addEventListener('click', async () => {
+    async function saveSettings() {
       const payload = {
+        ...currentSettings,
+        backend_mode: $('set-backend').value,
+        lora_endpoint: $('set-lora-endpoint').value.trim() || null,
+        lora_api_key: $('set-lora-key').value.trim() || null,
+        lora_max_steps: parseInt($('set-lora-steps').value, 10) || 20,
+        lora_step_delay_ms: parseInt($('set-lora-delay').value, 10) || 650,
         model: $('set-model').value.trim() || 'sd-fast',
         reasoning: $('set-reasoning').value,
         fps: parseInt($('set-fps').value, 10) || 8,
@@ -887,74 +1346,138 @@
         enable_mic: $('set-mic').checked,
         debug_mode: $('set-debug').checked,
         debug_dir: $('set-debug-dir').value.trim() || null,
-        panel_port: 17891,
+        safety_policy: $('set-safety-policy').value,
+        theme: $('set-theme').value,
+        launcher_hotkey: $('set-hotkey').value,
+        confirm_explicit: $('set-confirm-explicit').checked,
+        sound_effects: $('set-sound').checked,
+        show_cua_cursor: $('set-cua-cursor').checked,
+        show_annotations: $('set-show-ann').checked,
+        annotations_in_capture: $('set-ann-capture').checked,
+        panel_port: currentSettings.panel_port || 17891,
       };
       try {
         const res = await api('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
         applySettingsToForm(res.settings);
-        showToast('配置已保存，下一次启动会话即时生效');
-      } catch (e) {
-        showToast('保存失败: ' + e.message);
-      }
+        showToast('✓ 配置已保存并实时同步至悬浮窗');
+      } catch (e) { showToast('保存失败: ' + e.message); }
+    }
+    document.querySelectorAll('.btn-save-all').forEach((b) => b.addEventListener('click', saveSettings));
+    $('set-backend').addEventListener('change', () => {
+      const m = $('set-backend').value;
+      $('lora-box').style.display = (m === 'custom_lora' || m === 'webrtc_lora') ? 'block' : 'none';
     });
 
+    // Quick native UI launchers
+    document.querySelectorAll('[data-ui-act]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const act = btn.dataset.uiAct;
+        if (act === 'test_audit') {
+          const res = await api('/api/reviews/preview', { method: 'POST', body: '{}' });
+          renderPendingReviews(res.pending_reviews);
+          showToast('已触发高危操作审核弹窗（桌面浮窗与控制台已同步）');
+          return;
+        }
+        await api('/api/ui/action', { method: 'POST', body: JSON.stringify({ action: act }) });
+        showToast('已发送原生窗口指令: ' + act);
+      });
+    });
+    $('btn-preview-audit').addEventListener('click', async () => {
+      const res = await api('/api/reviews/preview', { method: 'POST', body: '{}' });
+      renderPendingReviews(res.pending_reviews);
+      showToast('已触发高危操作审核弹窗');
+    });
+
+    // Confirmation dialog helper
     const confirmDialog = $('confirm-dialog');
+    function openConfirm(title, body, okLabel, onConfirm) {
+      $('confirm-title').textContent = title;
+      $('confirm-body').textContent = body;
+      $('confirm-ok-btn').textContent = okLabel;
+      pendingModalAction = onConfirm;
+      confirmDialog.showModal();
+    }
     confirmDialog.addEventListener('close', async () => {
       const rv = confirmDialog.returnValue;
       confirmDialog.returnValue = '';
-      const id = pendingDeleteId;
-      pendingDeleteId = null;
-      if (rv === 'delete' && id) {
-        try {
-          const res = await api('/api/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
-          renderAccounts(res.accounts);
-          showToast('已删除该订阅账号');
-        } catch (e) {
-          showToast('删除失败: ' + e.message);
-        }
+      const fn = pendingModalAction;
+      pendingModalAction = null;
+      if (rv === 'confirm' && fn) {
+        try { await fn(); } catch (e) { showToast('操作失败: ' + e.message); }
       }
     });
 
+    // Account pool interactions
+    async function importFiles(fileList) {
+      const files = [];
+      for (const f of fileList) files.push({ name: f.name, content: await f.text() });
+      if (!files.length) return;
+      const res = await api('/api/accounts/import', { method: 'POST', body: JSON.stringify({ files }) });
+      renderAccounts(res.accounts);
+      showToast(`导入完成：新增 ${res.summary.imported}，更新 ${res.summary.updated}`);
+    }
+    const dz = $('dropzone'), fi = $('file-input');
+    dz.addEventListener('click', () => fi.click());
+    fi.addEventListener('change', () => { importFiles(fi.files); fi.value = ''; });
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+    dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files); });
+    $('btn-import-paste').addEventListener('click', async () => {
+      const raw = $('paste-json').value.trim();
+      if (!raw) return showToast('请先粘贴 JSON');
+      try {
+        const res = await api('/api/accounts/import', { method: 'POST', body: JSON.stringify({ raw, source: 'paste' }) });
+        renderAccounts(res.accounts);
+        $('paste-json').value = '';
+        showToast(`导入完成：新增 ${res.summary.imported}，更新 ${res.summary.updated}`);
+      } catch (e) { showToast('导入失败: ' + e.message); }
+    });
+    async function doScan(customDir) {
+      try {
+        const res = await api('/api/accounts/scan', { method: 'POST', body: JSON.stringify({ custom_dir: customDir || null }) });
+        renderAccounts(res.accounts);
+        showToast(`扫描完成：新增 ${res.summary.imported}，更新 ${res.summary.updated}`);
+      } catch (e) { showToast('扫描失败: ' + e.message); }
+    }
+    $('btn-scan-quick').addEventListener('click', () => doScan(null));
+    $('btn-scan-dir').addEventListener('click', () => doScan($('custom-dir').value.trim()));
+    $('btn-check-all').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget; btn.disabled = true; btn.textContent = '检测中…';
+      try {
+        const res = await api('/api/accounts/check-all', { method: 'POST', body: '{}' });
+        renderAccounts(res.accounts);
+        showToast(`已检测 ${res.checked} 个账号`);
+      } catch (e) { showToast('检测失败: ' + e.message); }
+      finally { btn.disabled = false; btn.textContent = '检测全部额度'; }
+    });
+    $('btn-probe-lora').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget; btn.disabled = true; $('lora-probe-status').textContent = '探测中…';
+      try {
+        const res = await api('/api/lora/probe', { method: 'POST', body: JSON.stringify({ endpoint: $('set-lora-endpoint').value.trim() || null, api_key: $('set-lora-key').value.trim() || null }) });
+        $('lora-probe-status').textContent = `✓ ${res.health.model} (${Math.round(res.health.rtt_ms)}ms)`;
+      } catch (e) { $('lora-probe-status').textContent = '✕ ' + e.message; }
+      finally { btn.disabled = false; }
+    });
     $('acct-tbody').addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-act]');
       if (!btn) return;
-      const act = btn.dataset.act;
-      const id = btn.dataset.id;
+      const act = btn.dataset.act, id = btn.dataset.id;
       if (act === 'delete') {
-        pendingDeleteId = id;
-        $('confirm-title').textContent = `确认删除 ${btn.dataset.label || id}？`;
-        confirmDialog.showModal();
+        openConfirm(`删除订阅账号 ${btn.dataset.label || id}？`, '仅从 OpenDive 本地账号池移除，不会删除原始 ~/.codex 或 CPA 文件。', '确认删除', async () => {
+          const res = await api('/api/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+          renderAccounts(res.accounts);
+          showToast('已删除账号');
+        });
         return;
       }
       btn.disabled = true;
       try {
-        if (act === 'activate') {
-          const res = await api(`/api/accounts/${encodeURIComponent(id)}/activate`, { method: 'POST', body: '{}' });
-          renderAccounts(res.accounts);
-          showToast('已设为默认主账号');
-        } else if (act === 'toggle') {
-          const enabled = btn.dataset.enabled === 'true';
-          const res = await api(`/api/accounts/${encodeURIComponent(id)}/toggle`, {
-            method: 'POST',
-            body: JSON.stringify({ enabled }),
-          });
-          renderAccounts(res.accounts);
-          showToast(enabled ? '已启用账号' : '已停用账号');
-        } else if (act === 'refresh') {
-          const res = await api(`/api/accounts/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: '{}' });
-          renderAccounts(res.accounts);
-          showToast('OAuth Token 续期成功');
-        } else if (act === 'check') {
-          const res = await api(`/api/accounts/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' });
-          renderAccounts(res.accounts);
-          showToast('实时订阅额度已刷新');
-        }
-      } catch (err) {
-        showToast('操作失败: ' + err.message);
-        loadOverview(false);
-      } finally {
-        btn.disabled = false;
-      }
+        const body = act === 'toggle' ? JSON.stringify({ enabled: btn.dataset.enabled === 'true' }) : '{}';
+        const res = await api(`/api/accounts/${encodeURIComponent(id)}/${act}`, { method: 'POST', body });
+        renderAccounts(res.accounts);
+        showToast('操作成功');
+      } catch (err) { showToast('操作失败: ' + err.message); }
+      finally { btn.disabled = false; }
     });
 
     async function loadLogs() {
@@ -962,17 +1485,34 @@
         const res = await api('/api/logs');
         $('log-path').textContent = res.path || '';
         $('log-box').textContent = res.tail || '(暂无日志)';
-      } catch (e) {
-        $('log-box').textContent = '加载日志失败: ' + e.message;
-      }
+      } catch (e) { $('log-box').textContent = '加载失败: ' + e.message; }
     }
     $('btn-refresh-logs').addEventListener('click', loadLogs);
-    $('log-details').addEventListener('toggle', () => {
-      if ($('log-details').open) loadLogs();
-    });
+
+    async function loadOverview(updateForm = true) {
+      try {
+        const d = await api('/api/overview');
+        $('kpi-dir').textContent = d.data_dir || '—';
+        const live = d.live || {};
+        $('live-dot').className = 'dot ' + (live.state === 'Live' ? 'live' : live.state === 'Connecting' ? 'conn' : live.state === 'Error' ? 'err' : '');
+        let lt = live.state || 'Idle';
+        if (live.active_account) lt += ' · ' + live.active_account;
+        if (live.rtt_ms > 0.5) lt += ` · ${Math.round(live.rtt_ms)}ms`;
+        $('live-text').textContent = lt;
+        $('kpi-task').textContent = d.working_title || live.state || '待命';
+        $('kpi-last-action').textContent = live.last_action || '等待指令或语音';
+        renderPendingReviews(d.pending_reviews);
+        renderAuditHistory(d.audit_history);
+        renderAccounts(d.accounts);
+        renderVfs(d.vfs_files, d.tasks);
+        renderCanvasesAndAnn(d.canvases, d.annotations);
+        renderFeedbackAndSessions(d.recent_sessions, d.feedback);
+        if (updateForm) applySettingsToForm(d.settings);
+      } catch (e) { /* keep silent on background poll */ }
+    }
 
     loadOverview(true);
-    setInterval(() => loadOverview(false), 5000);
+    setInterval(() => loadOverview(false), 3500);
   </script>
 </body>
 </html>

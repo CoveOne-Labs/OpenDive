@@ -298,6 +298,7 @@ fn run_writer(
                     "t_ms": t_ms,
                     "ntp_ms": ntp_ms,
                     "video_frame_idx": video_frame_idx,
+                    "audio_sample_offset": audio_samples,
                     "kind": kind,
                     "data": data,
                 });
@@ -331,6 +332,7 @@ fn run_writer(
                     "frame_idx": frame_idx,
                     "t_ms": t_ms,
                     "ntp_ms": ntp_ms,
+                    "audio_sample_offset": audio_samples,
                     "byte_offset": byte_offset,
                     "byte_len": byte_len,
                     "width": width,
@@ -384,12 +386,24 @@ fn run_writer(
                     let _ = events_w.write_all(b"\n");
                 }
 
-                // Periodically patch WAV header every ~5 seconds (250 x 20ms) for crash resilience
-                if audio_chunks.is_multiple_of(250) {
+                // Periodically patch WAV header & manifest every ~2 seconds (100 x 20ms) for zero-loss crash/close resilience
+                if audio_chunks.is_multiple_of(100) {
                     let _ = patch_wav_header(&mut wav_file, audio_samples * 2);
                     let _ = events_w.flush();
                     let _ = video_w.flush();
                     let _ = vidx_w.flush();
+                    let _ = write_manifest(
+                        &dir.join("manifest.json"),
+                        &meta,
+                        started_unix_ms,
+                        started_ntp_ms,
+                        None,
+                        video_frames,
+                        video_bytes,
+                        audio_samples,
+                        seq,
+                        None,
+                    );
                 }
             }
             RecMsg::SetMeta {
@@ -515,7 +529,13 @@ fn write_manifest(
         "summary": summary,
     });
     let s = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string());
-    fs::write(path, s)
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, &s).is_ok() {
+        let _ = fs::rename(&tmp, path);
+        Ok(())
+    } else {
+        fs::write(path, s)
+    }
 }
 
 fn now_unix_ms() -> u64 {
