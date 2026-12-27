@@ -8,7 +8,48 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**OpenDive** (binary: `opendive.exe`) is a high-performance **Windows desktop** alternative client written in pure Rust for the OpenAI Skydive real-time screen-vision and voice computer-use protocol. It ships with a built-in **CPA-compatible multi-account pool** (batch import, multi-workspace isolation per email, live 5h/7d quota monitoring, automatic OAuth token refresh, and `failover` / `round_robin` rotation) and a local Web management panel. It reuses your local **Codex account** (`~/.codex/auth.json`) or imports **CLIProxyAPI (CPA)** credentials, compiling down to a single ~**4 MB** executable.
+**OpenDive** (binary: `opendive.exe`) is a high-performance **Windows desktop** alternative client written in pure Rust for the OpenAI Skydive real-time screen-vision and voice computer-use protocol. It achieves full feature parity with official `Skydive.exe` — including **native High-Risk Operation Audit Modals** (`confirm` ClickPause + target reticle ring, Guardian safety approval, and local high-risk action guard), **full-screen `DrawingScene` / `RasterInk` overlays**, **interactive `.skydivecanvas` windows**, **local sandboxed VFS & `TaskNotes` / `Feedback` popups**, **bundled open-source Apple-like typography** (**Inter v4.1** + **Noto Sans SC** + **JetBrains Mono**), and a built-in **CPA-compatible multi-account pool & "Skydive Flight Deck" Web Control Center**.
+
+---
+
+## Interface & Showcase
+
+### Web Control Center — Skydive Flight Deck
+<p align="center">
+  <img src="docs/screenshots/panel-dark-audit.png" alt="OpenDive Skydive Flight Deck Web Control Center" width="96%" />
+</p>
+
+### Native High-Risk Operation Audit Modals (Dark Obsidian & Light Porcelain)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/audit-modal-dark.png" alt="High-Risk Operation Audit Modal (Dark Theme)" width="100%" /><br/>
+      <sub><b>Midnight Obsidian Glass (Dark)</b> — Tab to Approve · Esc to Cancel</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/audit-modal-light.png" alt="High-Risk Operation Audit Modal (Light Theme)" width="100%" /><br/>
+      <sub><b>Porcelain Mist Glass (Light)</b> — Paired with On-Screen Target Reticle</sub>
+    </td>
+  </tr>
+</table>
+
+### Native Floating Capsule, `TaskPill` & Guardian `NoticePill`
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-dark-live.png" alt="Floating Capsule Live TaskPill" width="100%" /><br/>
+      <sub><b>Live TaskPill</b> + SubmissionGlow &amp; Notes</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-dark-safety.png" alt="Guardian Safety Blocked NoticePill" width="100%" /><br/>
+      <sub><b>Safety NoticePill</b> (Blocked Verdict + Audit)</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-light-idle.png" alt="Floating Capsule Light Theme" width="100%" /><br/>
+      <sub><b>Porcelain Light Theme</b> (Inter + Noto Sans SC)</sub>
+    </td>
+  </tr>
+</table>
 
 > **Platform Support**  
 > **OpenDive currently supports Windows (Windows 10 / 11 x64) only.** macOS and Linux clients are not supported yet, because desktop capture, mouse/keyboard injection, and always-on-top floating pill rendering rely directly on native Win32 APIs (GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`), and the WebRTC media layer depends on the Windows `SkydiveRTC.dll`. Core Rust modules (multi-account pool, signaling, `computer.commands` aggregator, and local Web panel) are kept platform-decoupled for future cross-platform backends.
@@ -20,26 +61,23 @@
 
 ## Key Features
 
-- **Built-in Local Web Management Panel (CPA-Compatible Multi-Account Pool · Quota Monitoring · Auto-Rotation)**
-  - Pure Rust, zero-dependency embedded server listening on `http://127.0.0.1:17891` by default (falls back to an available loopback port if occupied). Launch it with one click from the floating pill or standalone via `--panel-only`.
-  - Supports CPA (`CLIProxyAPI`) flat `codex-*.json` files, official Codex CLI `~/.codex/auth.json`, nested `agent_identity` structures, JSON arrays / NDJSON paste, multi-file drag-and-drop upload, and one-click local credential scanning.
-  - Isolates multiple workspaces under the same email by `account_id`, queries live **5-hour / 7-day** Codex subscription quotas, handles automatic OAuth token refresh (with `refresh_token` rotation), and supports `failover` / `round_robin` / `pinned` routing modes.
-- **Minimal Always-on-Top Floating Pill (Capture-Excluded)**
-  - Pure Rust 2D SDF premultiplied-ARGB anti-aliased rendering (`UpdateLayeredWindow`) with no heavy WebView or Electron runtime.
-  - Native borderless Win32 `EDIT` input box with full IME support (CJK & Latin), paste, Enter-to-start, and live mid-session text steering (`input.text.append`).
-  - Click the **sliders settings icon** on the right side of the pill (or right-click the pill) to open the local management panel in your browser.
-  - Automatically sets `WDA_EXCLUDEFROMCAPTURE` so the floating pill is excluded from the video stream and the model will not accidentally click it.
-  - Displays real-time AI voice/text feedback (`ink` / `label` / `confirm`), connection RTT, and error details, with one-click `Retry` and double-click on the bottom status bar to open the local diagnostic log.
-- **Reliable `rustls` HTTP/2 Signaling**
-  - Automatically reads `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` and Windows WinINet system proxy registry settings, with panel overrides for a custom proxy or forced `direct` mode.
-  - Binds direct connections to IPv4 to avoid Fake-IP TUN / IPv6 blackhole stalls; features 150 ms local proxy TCP probing, 3.5 s fast failover, and HTTP/1.1 fallback.
-  - Preserves the full `Error::source()` chain with automatic `Bearer` token redaction.
-- **Low-Latency Real-Time Audio & Video**
-  - **Video**: Native Win32 GDI desktop capture (plus `PrintWindow` window capture for automated testing) → persistent `ffmpeg` zero-latency H.264 Baseline encoder → `SkydiveRTC.dll`, with full handling for RTCP PLI and `inspect` keyframe requests.
-  - **Audio**: Win32 `WaveIn` 48 kHz mono 16-bit PCM capture with a strict `8 × 960`-sample (20 ms) FIFO ring buffer matching the `skydive_rtc_audio_v2` `int16` sample-count ABI, toggleable mic/mute, and real-time level pulse animation.
-- **Complete `computer.commands` Execution Engine**
-  - Streaming `begin` / `delta` / `ready` / `cancelled` command aggregator with closed-loop NTP millisecond timestamps (`computer.command.results`).
-  - Supports the full command set: `move`, `click`, `double_click`, `right_click`, `middle_click`, `drag`, `scroll`, `text` (full UTF-16 Unicode including CJK), `press`, `hotkey`, `hold`, `release`, `sleep`, `wait`, `inspect`, `confirm`, `stop` / `hangup` / `task.finish`, and `ink` / `label`.
+- **Three-Layer High-Risk Operation Audit & Safety Gate**
+  - **Server `computer.confirm` (ClickPause)**: Renders a pulsing radial countdown target ring at the exact screen `(X, Y)` coordinate alongside a frosted-glass native audit card; supports `Tab` to continue (`continued`), countdown expiry (`elapsed`) or strict explicit approval (`confirm_explicit`), and `Esc` / `confirm.cancel` to abort (`cancelled`).
+  - **Server `computer.safety.started` / `finished` (Guardian Review)**: Displays a live checking shield pill and a dark charcoal blocked `NoticePill` with a bold red `Blocked` badge plus a custom review modal supporting safe alternative acceptance.
+  - **Configurable Local High-Risk Guard (`high_risk` / `strict` / `server_only`)**: Intercepts irreversible actions (`Shift+Delete`, `Alt+F4`, `Ctrl+Shift+Delete`, `Win+R`, destructive shell commands like `rm -rf` / `format` / `diskpart` / `reg delete`, and sensitive payment/uninstall contexts) with Allow Once, Trust This Session, or Deny, synchronized live with the Web Control Center and recorded in the Audit Log.
+- **Full Official Skydive Tool & Native Popup Parity**
+  - **Full-Screen Transparent Overlay (`DrawingScene` & `RasterInk`)**: Supports `box`, `fill`, `rect`, `line`, `platter`, `circle`, `arc`, `polyline`, `label`, `ink` (`pen..pen7` / `bg` / `text1` / `eraser` with streaming `begin`/`delta` previews), `annotations.clear`, `angle`, and click ripples; capture-visible (`WDA_NONE`) so the model can visually verify its own annotations.
+  - **Interactive `.skydivecanvas` Windows**: Full `canvas` and `canvas.list` protocol support with freehand user drawing, clear, and `.skydivecanvas` + PNG export.
+  - **Local Sandboxed VFS, `VFSPatch` & Native Popups**: Manages `preferences.md`, `memory.md`, and `task<N>/notes.md` with atomic `*** Begin Patch` patching, `task.activate` / `task.dismiss` / `task.finish` lifecycle, `computer.label.updated`, `tool.call` → `tool.result.submit`, native always-on-top **TaskNotes** editor popup, **Feedback** diagnostics popup, context menu, system tray, global launcher hotkey (`Ctrl+Alt+Space`), and synthesized chime feedback.
+- **Dual-Theme Glassmorphism & Bundled Open-Source Apple-Like Typography**
+  - Pure Rust 2D SDF premultiplied-ARGB frosted glass rendering (`UpdateLayeredWindow`) in **Midnight Obsidian (Dark)** and **Porcelain Mist (Light)** themes with an animated 6-petal Skydive Blossom orb, bottom `SubmissionGlow`, inline reasoning effort chip (`Low`/`Med`/`High`/`XHi`), 4-bar voice waveform, and automatic `WDA_EXCLUDEFROMCAPTURE` capture exclusion.
+  - Bundles SIL OFL 1.1 **Inter v4.1** (open-source counterpart to Apple SF Pro) and **JetBrains Mono** directly inside `opendive.exe` via Win32 `AddFontMemResourceEx` and local `/assets/fonts/` routes, paired with baseline-aligned **Noto Sans SC** (PingFang-like open-source CJK) for 100% offline macOS-grade typography.
+- **Built-in Local Web Control Center ("Skydive Flight Deck" & CPA Multi-Account Pool)**
+  - Pure Rust embedded server listening on `http://127.0.0.1:17891` with 6 tabs: Overview & High-Risk Audit, CPA Account Pool, VFS Memory & Task Notes, Canvas & Screen Annotations, Safety Policy & Settings, and Feedback & Diagnostic Logs.
+  - Supports CPA (`CLIProxyAPI`) flat `codex-*.json`, Codex CLI `~/.codex/auth.json`, nested `agent_identity`, JSON arrays / NDJSON paste, drag-and-drop upload, one-click local scan, multi-workspace isolation by `account_id`, live **5-hour / 7-day** quota bars, automatic OAuth refresh, and `failover` / `round_robin` / `pinned` routing.
+- **Reliable `rustls` HTTP/2 Signaling & Low-Latency Real-Time A/V**
+  - Automatically reads `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` and Windows WinINet proxy settings with IPv4 direct binding, 150 ms local proxy probing, 3.5 s fast failover, and automatic `Bearer` token redaction.
+  - Native Win32 GDI / `PrintWindow` capture → zero-latency H.264 + 48 kHz mono PCM16 FIFO `WaveIn` / WASAPI audio → `SkydiveRTC.dll` / native Rust WebRTC transport, with full RTCP PLI, `inspect` fences, and streaming `computer.commands` execution.
 
 ---
 
@@ -107,35 +145,50 @@ opendive/
 ├── LICENSE
 ├── README.md                  # English documentation (default)
 ├── README.zh-CN.md            # Simplified Chinese documentation
+├── assets/
+│   └── fonts/                 # Bundled SIL OFL 1.1 Inter v4.1 & JetBrains Mono fonts
+├── crates/                    # Workspace media transport & H.264 review helper crates
+├── docs/
+│   └── screenshots/           # UI & high-risk audit showcase screenshots
 ├── scripts/
 │   └── e2e_workbench.py       # Native Win32 end-to-end verification workbench
 └── src/
-    ├── main.rs                # CLI parser and GUI / Headless / Panel-Only entry points
+    ├── main.rs                # CLI parser, preview flags & GUI / Headless / Panel-Only entry points
     ├── core/
-    │   ├── accounts.rs        # CPA/Codex multi-account pool, JSON import, OAuth refresh, quota & routing
+    │   ├── accounts.rs        # CPA/Codex multi-account pool, OAuth refresh, quota & AppSettings
     │   ├── auth.rs            # ~/.codex/auth.json loader and JWT claims parser
     │   ├── logx.rs            # UTF-8 logger with automatic Bearer token redaction
     │   ├── proxy.rs           # Env var and Windows WinINet registry proxy detection
     │   ├── recorder.rs        # Full-lifecycle async Debug recorder (H.264 / WAV / JSONL)
-    │   └── session.rs         # Async session orchestrator (WebRTC / A/V / input thread / 429 & 401 failover)
+    │   ├── safety.rs          # Three-layer High-Risk Action Audit Engine & ReviewBroker
+    │   ├── session.rs         # Async session orchestrator (WebRTC / A/V / commands / safety / tools)
+    │   └── vfs.rs             # Local sandboxed VFS, atomic VFSPatch applier, tasks & feedback store
     ├── net/
-    │   ├── rtc.rs             # Safe wrapper around official SkydiveRTC.dll (auto-locates Appx package)
-    │   └── signaling.rs       # rustls HTTP/2 signaling client with fast failover
+    │   ├── lora.rs            # Optional LoRA / custom gateway health & bridge support
+    │   ├── rtc.rs             # SkydiveRTC.dll & native Rust WebRTC transport wrapper
+    │   └── signaling.rs       # rustls HTTP/2 signaling client with fast failover & bootstrap extensions
     ├── media/
     │   ├── audio.rs           # 48 kHz mono PCM16 FIFO live microphone streamer
-    │   └── capture.rs         # Desktop/window capture + ffmpeg H.264 pipe + zero-dep PNG export
+    │   ├── capture.rs         # Desktop/window capture + H.264 encoder pipe + PNG export
+    │   ├── frame_authority.rs # Exact-frame fence & inspect observation coordination
+    │   └── source_roi.rs      # ROI / frame crop coordinate utilities
     ├── input/
     │   ├── protocol.rs        # Streaming computer.commands aggregator and NTP result builder
     │   ├── keymap.rs          # Windows virtual-key mapping and SendInput / child-window hit testing
-    │   └── executor.rs        # Full desktop mouse/keyboard/scroll/text/annotation execution engine
+    │   ├── pointer_guard.rs   # Pointer safety and focus preservation guard
+    │   └── executor.rs        # Full Skydive command engine (input, confirm, drawing, ink, canvas, VFS)
     ├── platform/
-    │   └── win32.rs           # Minimal Win32 FFI bindings
+    │   └── win32.rs           # Zero-bloat Win32 FFI bindings (menus, hotkeys, tray, fonts, GDI)
     ├── ui/
-    │   ├── mod.rs             # Floating pill lifecycle, dragging, IME subclassing, panel trigger & event loop
-    │   └── render.rs          # Pure Rust 2D SDF rasterizer and GDI luminance-mask text renderer
+    │   ├── mod.rs             # Dual-theme floating capsule, NoticePill/TaskPill, context menu & tray
+    │   ├── render.rs          # Pure Rust 2D SDF glass rasterizer & Inter+Noto Sans SC dual-font engine
+    │   ├── review_modal.rs    # Custom frosted-glass High-Risk Audit & ClickPause review modal
+    │   ├── overlay.rs         # Full-screen transparent DrawingScene, RasterInk & confirm reticle overlay
+    │   ├── canvas.rs          # Interactive .skydivecanvas floating workspace windows
+    │   └── popups.rs          # Native Win32 TaskNotes (VFS editor) and Feedback diagnostics popups
     └── web/
-        ├── mod.rs             # Zero-dependency 127.0.0.1 HTTP/1.1 panel server (Host/Origin checks)
-        └── panel.html         # Embedded SPA Web management panel (light/dark, CPA import, quota bars)
+        ├── mod.rs             # Loopback HTTP/1.1 API server + offline font asset routes
+        └── panel.html         # 6-tab "Skydive Flight Deck" Web Control Center
 ```
 
 ---
@@ -170,7 +223,7 @@ cargo clippy --all-targets -- -D warnings
 # Run unit tests
 cargo test
 
-# Build optimized single-file release binary (~4 MB)
+# Build optimized single-file release binary (includes bundled offline fonts)
 cargo build --release
 ```
 
@@ -284,4 +337,4 @@ Inspired and supported by discussions on network troubleshooting, protocol analy
 ## Disclaimer & License
 
 - OpenDive is an independent, community-developed experimental third-party client and is not affiliated with OpenAI. Use it only with accounts and devices you are authorized to access, and comply with OpenAI's Terms of Service.
-- Released under the [MIT License](LICENSE).
+- Released under the [MIT License](LICENSE). Bundled open-source fonts (**Inter v4.1** and **JetBrains Mono**) are licensed under the **SIL Open Font License 1.1** (see [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt)).

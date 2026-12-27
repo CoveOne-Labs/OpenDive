@@ -2,6 +2,7 @@
 /logs
 *.log
 *.png
+!docs/screenshots/*.png
 *_proof.json
 .DS_Store
 Thumbs.db

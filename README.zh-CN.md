@@ -8,7 +8,48 @@
 
 [English](README.md) | **简体中文**
 
-**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 **CPA 兼容多账号池**（支持批量导入、同邮箱多工作空间隔离、5h/7d 实时额度监控、OAuth 自动续期与 `failover` / `round_robin` 自动切换）与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
+**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。现已完整对齐官方 `Skydive.exe` 全量工具与原生弹窗体系 —— 内置**三层高危操作审核弹窗**（`confirm` 确认门 + 屏幕目标瞄准环、Guardian 安全审查卡片、本地高危守卫）、**全屏透明 `DrawingScene` / `RasterInk` 标注层**、**交互式 `.skydivecanvas` 画布窗**、**本地沙箱 VFS 与 `TaskNotes` / `Feedback` 原生弹窗**、**内嵌开源类苹果字体**（**Inter v4.1** + **Noto Sans SC** + **JetBrains Mono**），以及 **CPA 兼容多账号池与 Skydive Flight Deck 控制中心**。
+
+---
+
+## 界面预览（Screenshots）
+
+### Skydive Flight Deck 本地控制中心
+<p align="center">
+  <img src="docs/screenshots/panel-dark-audit.png" alt="OpenDive Skydive Flight Deck 控制中心" width="96%" />
+</p>
+
+### 原生高危操作安全审核弹窗（暗夜黑曜石 & 浅瓷柔雾双主题）
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/audit-modal-dark.png" alt="高危操作审核弹窗（暗色）" width="100%" /><br/>
+      <sub><b>暗夜黑曜石玻璃（Dark）</b> — Tab 放行 · Esc 拦截取消</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/audit-modal-light.png" alt="高危操作审核弹窗（浅色）" width="100%" /><br/>
+      <sub><b>浅瓷柔雾玻璃（Light）</b> — 联动屏幕坐标脉冲瞄准环</sub>
+    </td>
+  </tr>
+</table>
+
+### 原生置顶悬浮胶囊、`TaskPill` 与 Guardian 安全拦截 `NoticePill`
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-dark-live.png" alt="悬浮胶囊运行态与 TaskPill" width="100%" /><br/>
+      <sub><b>运行态 TaskPill</b> · 底部流光条 + 笔记入口</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-dark-safety.png" alt="Guardian 安全拦截 NoticePill" width="100%" /><br/>
+      <sub><b>安全拦截 NoticePill</b> · 红标已拦截 + 一键审核</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/screenshots/capsule-light-idle.png" alt="浅色主题悬浮胶囊" width="100%" /><br/>
+      <sub><b>浅瓷主题胶囊</b> · Inter + 思源黑体混排</sub>
+    </td>
+  </tr>
+</table>
 
 > **平台支持说明（Platform Support）**  
 > **OpenDive 目前仅支持 Windows（Windows 10 / 11 x64）平台**，暂不支持 macOS 与 Linux 客户端。原因在于桌面采集、键鼠输入执行、置顶悬浮窗渲染直接基于原生 Win32 API（GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`），且 WebRTC 媒体层依赖 Windows 版 `SkydiveRTC.dll`。核心 Rust 协议模块（多账号池、信令层、`computer.commands` 聚合器与本地 Web 面板）已保持平台解耦设计，便于未来扩展跨平台后端。
@@ -20,26 +61,23 @@
 
 ## 核心特性
 
-- **内置本地 Web 管理面板（CPA 兼容多账号池 · 额度监控 · 自动轮换）**
-  - 纯 Rust 零依赖内嵌服务，默认监听 `http://127.0.0.1:17891`（端口占用时自动回退可用回环端口），支持浮窗一键直达或 `--panel-only` 独立启动。
-  - 支持 CPA（`CLIProxyAPI`）平铺 `codex-*.json`、官方 Codex CLI `~/.codex/auth.json`、`agent_identity` 嵌套格式、JSON 数组 / NDJSON 粘贴、多文件拖拽上传及一键扫描本机凭证目录。
-  - 按 `account_id` 实现同邮箱多工作空间隔离，支持实时查询 **5 小时 / 7 天** Codex 订阅额度、自动 OAuth 续期（含 `refresh_token` 轮换）以及 `failover` / `round_robin` / `pinned` 三种多账号调度策略。
-- **极简置顶胶囊浮窗（截屏隐身）**
-  - 纯 Rust 2D SDF 预乘 ARGB 抗锯齿渲染（`UpdateLayeredWindow`），无重型 WebView / Electron 运行时开销。
-  - 原生 Win32 无边框 `EDIT` 输入框，完整支持中英文输入法（IME）、粘贴、回车启动及运行中实时文字纠偏（`input.text.append`）。
-  - 点击浮窗右侧**滑块设置图标**（或右键浮窗）一键在浏览器打开本地管理面板。
-  - 自动开启 `WDA_EXCLUDEFROMCAPTURE`，浮窗自身不会出现在推流画面中，避免模型误点浮窗。
-  - 实时显示 AI 语音/文字反馈（`ink` / `label` / `confirm`）、连接 RTT 延迟与错误原因，一键 `Retry`，双击底部状态栏直接打开本地诊断日志。
-- **高可靠 `rustls` HTTP/2 信令**
-  - 自动读取 `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` 及 Windows WinINet 系统代理注册表，并可在面板中配置代理覆盖或 `direct` 强制直连。
-  - 直连强制 IPv4 绑定避免 Fake-IP TUN / IPv6 黑洞卡顿；支持本地代理 150 ms TCP 探测、3.5 s 快速故障切换与 HTTP/1.1 回退。
-  - 完整输出 `Error::source()` 错误链（自动对 `Bearer` 令牌脱敏）。
-- **低延迟实时音视频流**
-  - **视频**：原生 Win32 GDI 桌面采集（及用于自动化测试的 `PrintWindow` 窗口采集）→ 常驻 `ffmpeg` H.264 Baseline 零延迟编码 → `SkydiveRTC.dll`，完整响应 RTCP PLI 与 `inspect` 关键帧请求。
-  - **语音**：Win32 `WaveIn` 48 kHz 单声道 16-bit PCM 采集，严格采用 `8 × 960` 采样（20 ms）FIFO 环形队列，精确对齐 `skydive_rtc_audio_v2` 的 `int16` 采样计数 ABI，支持随时开麦/静音与实时音量脉冲动画。
-- **完整 `computer.commands` 执行引擎**
-  - 流式 `begin` / `delta` / `ready` / `cancelled` 指令聚合器与 NTP 毫秒时间戳闭环回传（`computer.command.results`）。
-  - 支持 `move`、`click`、`double_click`、`right_click`、`middle_click`、`drag`、`scroll`、`text`（完整 UTF-16 Unicode 含中文）、`press`、`hotkey`、`hold`、`release`、`sleep`、`wait`、`inspect`、`confirm`、`stop` / `hangup` / `task.finish`、`ink` / `label` 等全套协议指令。
+- **三层高危操作安全审核弹窗与防误操作门控**
+  - **服务端 `computer.confirm`（ClickPause 确认门）**：在屏幕目标 `(X, Y)` 渲染脉冲倒计时瞄准环并弹出磨砂玻璃审核卡片；支持 `Tab` 立即放行（`continued`）、倒计时自动继续（`elapsed`）或严格显式审核模式（`confirm_explicit`）、`Esc` / `confirm.cancel` 秒级拦截（`cancelled`）。
+  - **服务端 `computer.safety.started` / `finished`（Guardian 安全审查）**：彻底替代简陋系统弹窗，审核中显示蓝盾 `NoticePill`，拦截时展示暗炭底红标 `已拦截` 胶囊并弹出定制审核卡片（支持一键采纳安全替代方案）。
+  - **可配置本地高危守卫（`high_risk` / `strict` / `server_only`）**：自动识别 `Shift+Delete`、`Alt+F4`、`Ctrl+Shift+Delete`、`Win+R`、危险终端命令（`rm -rf` / `format` / `diskpart` / `reg delete` 等）及支付/卸载敏感上下文，提供「放行继续」「拦截取消」「本轮信任」，与 Web 控制台实时双向联动并持久化审计日志。
+- **完整对齐官方 Skydive 工具链与原生弹窗体系**
+  - **全屏透明标注层（`DrawingScene` & `RasterInk`）**：支持 `box` / `fill` / `rect` / `line` / `platter` / `circle` / `arc` / `polyline` / `label` / `ink`（`pen..pen7` / `bg` / `text1` / `eraser` 与流式预览）/ `annotations.clear` / `angle` / 点击波纹，默认入画（`WDA_NONE`）供模型视觉自检。
+  - **交互式 `.skydivecanvas` 画布窗**：完整对齐 `canvas` 与 `canvas.list`，支持手绘批注、清空及 `.skydivecanvas` + PNG 导出。
+  - **本地沙箱 VFS、`VFSPatch` 与原生工具弹窗**：支持 `preferences.md` / `memory.md` / `task<N>/notes.md` 沙箱存储与原子 `*** Begin Patch` 补丁、`task.activate` / `task.dismiss` / `task.finish`、`computer.label.updated`、`tool.call` → `tool.result.submit`，内置原生置顶 **TaskNotes** 编辑器弹窗、**Feedback** 诊断反馈弹窗、右键快捷菜单、系统托盘、全局呼出热键（默认 `Ctrl+Alt+Space`）与合成提示音。
+- **双主题磨砂玻璃 UI 与内嵌开源类苹果字体**
+  - 纯 Rust 2D SDF 预乘 ARGB 渲染（`UpdateLayeredWindow`），支持 **Midnight Obsidian（暗夜黑曜石）** 与 **Porcelain Mist（浅瓷柔雾）** 双主题，自绘 6 瓣 Blossom 旋转光球、底部 `SubmissionGlow` 流光、内联推理档位芯片（`Low`/`Med`/`High`/`XHi`）与 4 柱动态语音波形，自动 `WDA_EXCLUDEFROMCAPTURE` 截屏隐身。
+  - 直接内嵌 SIL OFL 1.1 开源字体 **Inter v4.1**（对标 Apple SF Pro）与 **JetBrains Mono**（对标 SF Mono），Win32 通过 `AddFontMemResourceEx` 内存加载并结合基线对齐双字体引擎配对开源 **Noto Sans SC（思源黑体）**，Web 端离线提供 `/assets/fonts/`，100% 无外网依赖。
+- **内置 6 标签 Web 控制中心（Skydive Flight Deck & CPA 多账号池）**
+  - 默认监听 `http://127.0.0.1:17891`，集成「总览与高危审核 / 订阅账号池 / 任务笔记与 VFS / 画布与屏幕标注 / 安全策略与设置 / 反馈与诊断日志」六大面板。
+  - 支持 CPA（`CLIProxyAPI`）平铺 `codex-*.json`、Codex CLI `~/.codex/auth.json`、`agent_identity`、JSON 数组/NDJSON、拖拽上传与一键扫描，按 `account_id` 多工作空间隔离、实时 **5h / 7d** 额度进度条、OAuth 自动续期与 `failover` / `round_robin` / `pinned` 调度。
+- **高可靠 `rustls` HTTP/2 信令与低延迟音视频流**
+  - 自动读取环境变量及 Windows WinINet 系统代理，支持 IPv4 强制直连、150 ms 代理探测、3.5 s 快速故障切换与 `Bearer` 令牌自动脱敏。
+  - 原生 Win32 GDI / `PrintWindow` 采集 → 低延迟 H.264 与 48 kHz 单声道 PCM16 FIFO 音频推流 → `SkydiveRTC.dll` / 原生 Rust WebRTC 传输，完整支持 RTCP PLI、`inspect` 帧栅栏与流式 `computer.commands` 执行。
 
 ---
 
@@ -107,35 +145,50 @@ opendive/
 ├── LICENSE
 ├── README.md                  # 英文说明文档（默认）
 ├── README.zh-CN.md            # 简体中文说明文档
+├── assets/
+│   └── fonts/                 # 内嵌 SIL OFL 1.1 Inter v4.1 与 JetBrains Mono 开源字体
+├── crates/                    # 本地媒体传输与 H.264 编解码辅助 crate
+├── docs/
+│   └── screenshots/           # 界面与高危审核弹窗预览截图
 ├── scripts/
 │   └── e2e_workbench.py       # 原生 Win32 端到端闭环验证工作台
 └── src/
-    ├── main.rs                # CLI 参数解析与 GUI / Headless / Panel-Only 入口
+    ├── main.rs                # CLI 参数解析、界面预览参数与 GUI / Headless / Panel-Only 入口
     ├── core/
-    │   ├── accounts.rs        # CPA/Codex 多账号池、JSON 导入、OAuth 续期、实时额度检测与路由切换
+    │   ├── accounts.rs        # CPA/Codex 多账号池、OAuth 续期、实时额度与 AppSettings
     │   ├── auth.rs            # ~/.codex/auth.json 加载与 JWT Claims 解析
     │   ├── logx.rs            # 自动脱敏（Bearer Redaction）的 UTF-8 日志器
     │   ├── proxy.rs           # 环境变量与 Windows WinINet 注册表代理探测
     │   ├── recorder.rs        # Debug 全生命周期异步录制器（H.264 / WAV / JSONL）
-    │   └── session.rs         # 异步会话编排（WebRTC / 音视频 / 指令执行线程 / 429 与 401 自动切换）
+    │   ├── safety.rs          # 三层高危操作审核引擎与 ReviewBroker 跨线程协调器
+    │   ├── session.rs         # 异步会话编排（WebRTC / 音视频 / 指令 / 安全审查 / 工具回传）
+    │   └── vfs.rs             # 本地沙箱 VFS、原子 VFSPatch 补丁引擎、任务与反馈归档
     ├── net/
-    │   ├── rtc.rs             # 官方 SkydiveRTC.dll 安全封装（自动定位 Appx 包）
-    │   └── signaling.rs       # rustls HTTP/2 信令客户端与快速故障切换
+    │   ├── lora.rs            # 可选自定义网关健康检查与桥接支持
+    │   ├── rtc.rs             # 官方 SkydiveRTC.dll 与原生 Rust WebRTC 封装
+    │   └── signaling.rs       # rustls HTTP/2 信令客户端、快速故障切换与完整扩展能力声明
     ├── media/
     │   ├── audio.rs           # 48 kHz 单声道 PCM16 FIFO 麦克风实时推流
-    │   └── capture.rs         # 桌面/窗口采集 + ffmpeg H.264 管道 + 零依赖 PNG 导出
+    │   ├── capture.rs         # 桌面/窗口采集 + H.264 管道 + PNG 导出
+    │   ├── frame_authority.rs # 精确帧栅栏与 inspect 观测同步
+    │   └── source_roi.rs      # ROI 与画面裁剪坐标映射
     ├── input/
     │   ├── protocol.rs        # computer.commands 流式聚合器与 NTP 结果构造
     │   ├── keymap.rs          # Windows 虚拟键映射与 SendInput / 子窗口命中
-    │   └── executor.rs        # 完整桌面键鼠/滚动/文本/注释执行引擎
+    │   ├── pointer_guard.rs   # 指针安全与焦点保护守卫
+    │   └── executor.rs        # 全量 Skydive 指令执行引擎（键鼠/确认门/标注/墨迹/画布/VFS）
     ├── platform/
-    │   └── win32.rs           # 零冗余 Win32 FFI 声明
+    │   └── win32.rs           # 零冗余 Win32 FFI 声明（菜单/热键/托盘/内存字体/GDI）
     ├── ui/
-    │   ├── mod.rs             # 置顶浮窗生命周期、拖拽、IME 子类化、面板入口与事件循环
-    │   └── render.rs          # 纯 Rust 2D SDF 光栅化与 GDI 亮度蒙版文字渲染
+    │   ├── mod.rs             # 双主题磨砂悬浮胶囊、NoticePill/TaskPill、右键菜单与托盘
+    │   ├── render.rs          # 纯 Rust 2D SDF 光栅化与 Inter + 思源黑体双字体混排引擎
+    │   ├── review_modal.rs    # 自绘磨砂玻璃高危操作审核与 ClickPause 确认弹窗
+    │   ├── overlay.rs         # 全屏透明 DrawingScene / RasterInk 标注层与目标瞄准环
+    │   ├── canvas.rs          # 交互式 .skydivecanvas 浮动协作画布窗
+    │   └── popups.rs          # 原生 Win32 TaskNotes（VFS 记忆编辑）与 Feedback 反馈弹窗
     └── web/
-        ├── mod.rs             # 零依赖 127.0.0.1 HTTP/1.1 管理后端（Host/Origin 防重绑定校验）
-        └── panel.html         # 内嵌单页 Web 管理面板（亮暗自适应、CPA 导入、额度进度条）
+        ├── mod.rs             # 127.0.0.1 HTTP/1.1 控制中心后端与离线字体静态路由
+        └── panel.html         # 6 标签「Skydive Flight Deck」单页 Web 控制中心
 ```
 
 ---
@@ -170,7 +223,7 @@ cargo clippy --all-targets -- -D warnings
 # 运行单元测试
 cargo test
 
-# 编译优化后的单文件发布版（约 4 MB）
+# 编译优化后的单文件发布版（内置离线开源字体）
 cargo build --release
 ```
 
@@ -284,4 +337,4 @@ python scripts\e2e_workbench.py
 ## 免责声明与许可
 
 - 本项目为社区独立开发的第三方实验性客户端，与 OpenAI 无任何官方关联；请仅在本人合法授权的账号与设备上使用，并遵守 OpenAI 服务条款。
-- 本项目基于 [MIT License](LICENSE) 开源。
+- 本项目基于 [MIT License](LICENSE) 开源；内嵌的开源字体（**Inter v4.1** 与 **JetBrains Mono**）遵循 **SIL Open Font License 1.1**（见 [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt)）。
