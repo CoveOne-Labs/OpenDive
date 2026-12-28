@@ -1,7 +1,8 @@
 //! Isolated production-facing Rust transport, retaining the original RtcPeer caller contract.
 //! A session owns one peer; separate bounded media workers never block the control actor.
 use crate::{media_rtp::{VideoRtp,OpusRtp,pcm20ms},opus::OpusEncoder,keyframe_feedback::KeyframeFeedback};
-use std::{sync::{Arc,Mutex,atomic::{AtomicBool,AtomicU64,Ordering},mpsc as sync_mpsc},time::{Duration,Instant},path::PathBuf,thread};
+use std::{sync::{Arc,Mutex,atomic::{AtomicBool,AtomicU64,Ordering},mpsc as sync_mpsc},time::{Duration,Instant},thread};
+#[cfg(windows)]use std::path::PathBuf;
 use rtc::{interceptor::{Registry,Slot},media_stream::MediaStreamTrack,peer_connection::configuration::{media_engine::{MIME_TYPE_OPUS,MIME_TYPE_H264,MediaEngine},interceptor_registry::register_default_interceptors},rtp_transceiver::rtp_sender::{RTCRtpCodec,RTCRtpCodecParameters,RTCRtpEncodingParameters,RTCRtpCodingParameters,RtpCodecKind,RTCPFeedback},rtcp::payload_feedbacks::{picture_loss_indication::PictureLossIndication,full_intra_request::FullIntraRequest},rtcp::receiver_report::ReceiverReport};
 use webrtc::{data_channel::{DataChannel,DataChannelEvent,RTCDataChannelInit},media_stream::track_local::{TrackLocal,TrackLocalEvent,static_rtp::TrackLocalStaticRTP},peer_connection::{PeerConnection,PeerConnectionBuilder,PeerConnectionEventHandler,RTCConfigurationBuilder,RTCIceGatheringState,RTCPeerConnectionState,RTCSessionDescription,RTCIceServer,RTCIceTransportPolicy,RTCStatsReportEntry,StatsSelector},runtime::default_runtime};
 use tokio::{sync::{mpsc,watch},time::timeout};
@@ -110,7 +111,17 @@ impl RtcShared{
 impl TurnLease{
     fn valid(&self)->bool{["3478","80","443"].iter().any(|p|self.url==format!("turn:turn.cloudflare.com:{p}")||["udp","tcp"].iter().any(|t|self.url==format!("turn:turn.cloudflare.com:{p}?transport={t}")))&&!self.username.is_empty()&&!self.credential.is_empty()&&self.username.len()<=512&&self.credential.len()<=512}
 }
-pub struct RustRtcConfig{pub turn:TurnLease,pub opus_dll:PathBuf,pub opus_sha256:String}
+// A present lease means relay-only, enforced on both descriptions and on the nominated pair.
+// None is direct ICE for endpoints that do not issue leases.
+pub struct RustRtcConfig{pub turn:Option<TurnLease>,#[cfg(windows)]pub opus_dll:PathBuf,#[cfg(windows)]pub opus_sha256:String}
+impl RustRtcConfig{
+    fn valid(&self)->bool{
+        #[cfg(windows)]if !self.opus_dll.is_absolute()||self.opus_sha256.len()!=64{return false}
+        self.turn.as_ref().is_none_or(TurnLease::valid)
+    }
+    #[cfg(windows)]fn opus(&self)->Result<OpusEncoder>{OpusEncoder::open(&self.opus_dll,&self.opus_sha256).map_err(err)}
+    #[cfg(target_os="macos")]fn opus(&self)->Result<OpusEncoder>{OpusEncoder::system().map_err(err)}
+}
 #[derive(Debug,Clone,Copy)]pub struct VideoReceipt{pub rtp_timestamp:u32,pub packets:usize,pub completed_at:Instant}
 pub struct VideoPending{rx:sync_mpsc::Receiver<Result<VideoReceipt>>,deadline:Instant}
 impl VideoPending{
@@ -123,24 +134,24 @@ struct DataJob{text:String,deadline:Instant,reply:Reply<()>,priority:DataPriorit
 struct V{hdr:Vec<u8>,body:Vec<u8>,w:i32,h:i32,key:bool,capture_at:Instant,deadline:Instant,reply:Reply<VideoReceipt>}
 struct A{pcm:Vec<i16>,first_frame:u64}
 pub struct CompatRtcPeer{
-    shared:Arc<RtcShared>,ctrl:mpsc::Sender<Ctrl>,critical:mpsc::Sender<DataJob>,observation:mpsc::Sender<DataJob>,video:mpsc::Sender<V>,audio:mpsc::Sender<A>,stop:watch::Sender<bool>,worker:Mutex<Option<thread::JoinHandle<()>>>,done:Mutex<sync_mpsc::Receiver<()>>,audio_sequence:AtomicU64,size:Mutex<Option<(i32,i32)>>,
+    shared:Arc<RtcShared>,ctrl:mpsc::Sender<Ctrl>,critical:mpsc::Sender<DataJob>,observation:mpsc::Sender<DataJob>,video:mpsc::Sender<V>,audio:mpsc::Sender<A>,stop:watch::Sender<bool>,worker:Mutex<Option<thread::JoinHandle<()>>>,done:Mutex<sync_mpsc::Receiver<()>>,audio_sequence:AtomicU64,size:Mutex<Option<(i32,i32)>>,relay_only:bool,
 }
 impl CompatRtcPeer{
     pub fn new(cfg:RustRtcConfig)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>)>{
-        if !cfg.turn.valid()||!cfg.opus_dll.is_absolute()||cfg.opus_sha256.len()!=64{return Err(err("invalid native RTC configuration"))}
+        let relay_only=cfg.turn.is_some();if !cfg.valid(){return Err(err("invalid native RTC configuration"))}
         let(et,er)=mpsc::unbounded_channel();let shared=Arc::new(RtcShared::new(et));let(ct,cr)=mpsc::channel(8);let(kt,kr)=mpsc::channel(16);let(ot,or_)=mpsc::channel(2);let(vt,vr)=mpsc::channel(2);let(at,ar)=mpsc::channel(5);let(st,sr)=watch::channel(false);let(dt,dr)=sync_mpsc::sync_channel(1);
         let own=shared.clone();let worker=thread::Builder::new().name("OpenDiveRustRTC".into()).spawn(move||{
             match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build(){
                 Ok(rt)=>{let result=rt.block_on(actor(cfg,own.clone(),cr,kr,or_,vr,ar,sr));own.finish(result.err());},Err(_)=>own.finish(Some(err("RTC runtime build")))
             }let _=dt.send(());
         }).map_err(|_|err("RTC worker spawn"))?;
-        Ok((Self{shared,ctrl:ct,critical:kt,observation:ot,video:vt,audio:at,stop:st,worker:Mutex::new(Some(worker)),done:Mutex::new(dr),audio_sequence:AtomicU64::new(0),size:Mutex::new(None)},er))
+        Ok((Self{shared,ctrl:ct,critical:kt,observation:ot,video:vt,audio:at,stop:st,worker:Mutex::new(Some(worker)),done:Mutex::new(dr),audio_sequence:AtomicU64::new(0),size:Mutex::new(None),relay_only},er))
     }
     pub fn shared(&self)->&Arc<RtcShared>{&self.shared}
     /// No partial SDP is returned. The caller polls gather_done/closed before reading.
     pub fn offer_sdp(&self)->Result<String>{if !self.shared.gather_done.load(Ordering::Acquire){return Err(self.shared.failure().unwrap_or_else(||err("ICE still gathering")))}self.shared.offer.lock().map_err(|_|err("offer lock"))?.clone().ok_or_else(||err("offer unavailable"))}
     fn reply<T>(&self,cmd:impl FnOnce(Reply<T>)->Ctrl,wait:Duration)->Result<T>{let(t,r)=sync_mpsc::sync_channel(1);self.ctrl.try_send(cmd(t)).map_err(|_|err("RTC control queue full/closed"))?;r.recv_timeout(wait).map_err(|_|err("RTC control timeout"))?}
-    pub fn set_answer_sdp(&self,sdp:&str)->Result<()>{if sdp.len()>65536||!relay_sdp(sdp){return Err(err("remote answer is not relay-only"))}self.reply(|t|Ctrl::Answer(sdp.to_owned(),t),Duration::from_secs(4))}
+    pub fn set_answer_sdp(&self,sdp:&str)->Result<()>{if sdp.len()>65536||(self.relay_only&&!relay_sdp(sdp)){return Err(err("remote answer is not relay-only"))}self.reply(|t|Ctrl::Answer(sdp.to_owned(),t),Duration::from_secs(4))}
     pub fn configure_video(&self,w:i32,h:i32)->bool{if !(1..=8192).contains(&w)||!(1..=8192).contains(&h){return false}if let Ok(mut s)=self.size.lock(){if s.is_some_and(|x|x!=(w,h)){self.shared.require_idr()}*s=Some((w,h));true}else{false}}
     pub fn submit_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,capture_at:Instant)->Result<VideoPending>{
         if !self.shared.pc_connected.load(Ordering::Acquire)||!self.shared.dc_open.load(Ordering::Acquire)||self.shared.closed.load(Ordering::Acquire){return Err(err("RTC not connected"))}
@@ -287,7 +298,11 @@ mod audio_observability_tests{
  }
  #[tokio::test]
  async fn audio_observability_actual_codec_worker_without_peer_or_microphone(){
+  #[cfg(target_os="macos")]
+  let enc=OpusEncoder::system().expect("system Opus encoder");
+  #[cfg(windows)]
   let dll=PathBuf::from(std::env::var_os("OPENDIVE_TEST_OPUS_DLL").expect("pinned synthetic test DLL path"));
+  #[cfg(windows)]
   let enc=OpusEncoder::open(&dll,"c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871").expect("verified actual Opus encoder");
   let (evt,_events)=mpsc::unbounded_channel();let shared=Arc::new(RtcShared::new(evt));
   let (tx,rx)=mpsc::channel(2);let(stop,stop_rx)=watch::channel(false);
@@ -355,22 +370,26 @@ async fn data_writer(dc:Arc<dyn DataChannel>,shared:Arc<RtcShared>,mut critical:
  assert!(!data_admission(DataPriority::Critical,usize::MAX,1));
 }
 async fn actor(cfg:RustRtcConfig,shared:Arc<RtcShared>,ctrl:mpsc::Receiver<Ctrl>,critical:mpsc::Receiver<DataJob>,observation:mpsc::Receiver<DataJob>,video:mpsc::Receiver<V>,audio:mpsc::Receiver<A>,mut stop:watch::Receiver<bool>)->Result<()>{
- let enc=OpusEncoder::open(&cfg.opus_dll,&cfg.opus_sha256).map_err(err)?;let mut engine=MediaEngine::default();
+ let enc=cfg.opus()?;let relay_only=cfg.turn.is_some();let mut engine=MediaEngine::default();
  engine.register_codec(vcodec(),RtpCodecKind::Video).map_err(|_|err("H264 register"))?;engine.register_codec(acodec(),RtpCodecKind::Audio).map_err(|_|err("Opus register"))?;
  let registry=register_default_interceptors(Registry::new(),&mut engine).map_err(|_|err("RTC interceptors"))?.with(Slot::from(14_000),KeyframeFeedback::default());
- let(g,rx)=mpsc::channel(1);let config=RTCConfigurationBuilder::new().with_ice_servers(vec![RTCIceServer{urls:vec![cfg.turn.url],username:cfg.turn.username,credential:cfg.turn.credential}]).with_ice_transport_policy(RTCIceTransportPolicy::Relay).build();
+ let(g,rx)=mpsc::channel(1);let config=match cfg.turn{
+  Some(turn)=>RTCConfigurationBuilder::new().with_ice_servers(vec![RTCIceServer{urls:vec![turn.url],username:turn.username,credential:turn.credential}]).with_ice_transport_policy(RTCIceTransportPolicy::Relay).build(),
+  None=>RTCConfigurationBuilder::new().with_ice_transport_policy(RTCIceTransportPolicy::All).build(),
+ };
  let runtime=default_runtime().ok_or_else(||err("RTC runtime unavailable"))?;
  let pc=PeerConnectionBuilder::new().with_configuration(config).with_handler(Arc::new(Handler{gather:g,shared:shared.clone()})).with_media_engine(engine).with_interceptor_registry(registry).with_runtime(runtime).with_udp_addrs(vec!["0.0.0.0:0"]).with_data_channel_send_buffer_limit(262144).build().await.map_err(|_|err("RTC peer build"))?;
- let r=run_actor(&pc,shared.clone(),ctrl,critical,observation,video,audio,enc,rx,&mut stop).await;let close=timeout(Duration::from_secs(3),pc.close()).await;shared.peer_close_proven.store(matches!(close,Ok(Ok(()))),Ordering::Release);r
+ let r=run_actor(&pc,shared.clone(),ctrl,critical,observation,video,audio,enc,relay_only,rx,&mut stop).await;let close=timeout(Duration::from_secs(3),pc.close()).await;shared.peer_close_proven.store(matches!(close,Ok(Ok(()))),Ordering::Release);r
 }
-async fn run_actor(pc:&impl PeerConnection,shared:Arc<RtcShared>,mut ctrl:mpsc::Receiver<Ctrl>,critical:mpsc::Receiver<DataJob>,observation:mpsc::Receiver<DataJob>,video:mpsc::Receiver<V>,audio:mpsc::Receiver<A>,enc:OpusEncoder,mut gather:mpsc::Receiver<()>,stop:&mut watch::Receiver<bool>)->Result<()>{
+async fn run_actor(pc:&impl PeerConnection,shared:Arc<RtcShared>,mut ctrl:mpsc::Receiver<Ctrl>,critical:mpsc::Receiver<DataJob>,observation:mpsc::Receiver<DataJob>,video:mpsc::Receiver<V>,audio:mpsc::Receiver<A>,enc:OpusEncoder,relay_only:bool,mut gather:mpsc::Receiver<()>,stop:&mut watch::Receiver<bool>)->Result<()>{
  let vs=rand::random::<u32>().max(1);let mut as_=rand::random::<u32>().max(1);if as_==vs{as_=as_.wrapping_add(1).max(1);}
  let vt=track(RtpCodecKind::Video,vs,vcodec());let at=track(RtpCodecKind::Audio,as_,acodec());
  let v=pc.add_track(vt.clone() as Arc<dyn TrackLocal>).await.map_err(|_|err("H264 track"))?;let a=pc.add_track(at.clone() as Arc<dyn TrackLocal>).await.map_err(|_|err("Opus track"))?;
  let dc=pc.create_data_channel("events",Some(RTCDataChannelInit{negotiated:Some(0),ordered:true,..Default::default()})).await.map_err(|_|err("events channel"))?;
  let o=pc.create_offer(None).await.map_err(|_|err("create offer"))?;pc.set_local_description(o).await.map_err(|_|err("set local offer"))?;
  tokio::select!{_=stop.changed()=>return Ok(()),r=timeout(Duration::from_secs(18),gather.recv())=>{if !matches!(r,Ok(Some(()))){return Err(err("ICE gather timed out"))}}}
- let s=pc.local_description().await.ok_or_else(||err("offer unavailable"))?.sdp;if !relay_sdp(&s){return Err(err("no verified relay offer"))}
+ let s=pc.local_description().await.ok_or_else(||err("offer unavailable"))?.sdp;if relay_only&&!relay_sdp(&s){return Err(err("no verified relay offer"))}
+ if !relay_only&&!s.contains("a=candidate:"){return Err(err("no local ICE candidate"))}
  *shared.offer.lock().map_err(|_|err("offer lock"))?=Some(s);shared.gather_done.store(true,Ordering::Release);
  loop{tokio::select!{_=stop.changed()=>return Ok(()),c=ctrl.recv()=>match c{Some(Ctrl::Answer(s,reply))=>{
    let r=RTCSessionDescription::answer(s).map_err(|_|err("answer parse"));
@@ -385,10 +404,49 @@ async fn run_actor(pc:&impl PeerConnection,shared:Arc<RtcShared>,mut ctrl:mpsc::
  shared.audio_ready.store(true,Ordering::Release);
  loop{tokio::select!{biased;_=stop.changed()=>break,
   event=dc.poll()=>match event{Some(DataChannelEvent::OnOpen)=>{
-    let valid=async{let r=pc.get_stats(Instant::now(),StatsSelector::None).await;let t=r.transport()?;let RTCStatsReportEntry::IceCandidatePair(p)=r.get(&t.selected_candidate_pair_id)? else{return None};if !p.nominated{return None}let sctp=pc.sctp().await?;let pair=sctp.transport().ice_transport().get_selected_candidate_pair().await.ok()??;if format!("{:?}",pair.local().typ)!="Relay"||format!("{:?}",pair.remote().typ)!="Relay"{return None}Some(())}.await.is_some();
-    if !valid{shared.finish(Some(err("actual relay pair not nominated")));break}shared.dc_open.store(true,Ordering::Release)
+    let valid=async{let r=pc.get_stats(Instant::now(),StatsSelector::None).await;let t=r.transport()?;let RTCStatsReportEntry::IceCandidatePair(p)=r.get(&t.selected_candidate_pair_id)? else{return None};if !p.nominated{return None}let sctp=pc.sctp().await?;let pair=sctp.transport().ice_transport().get_selected_candidate_pair().await.ok()??;if relay_only&&(format!("{:?}",pair.local().typ)!="Relay"||format!("{:?}",pair.remote().typ)!="Relay"){return None}Some(())}.await.is_some();
+    if !valid{shared.finish(Some(err(if relay_only{"actual relay pair not nominated"}else{"no nominated ICE pair"})));break}shared.dc_open.store(true,Ordering::Release)
   },Some(DataChannelEvent::OnMessage(m))=>{if m.is_string&&m.data.len()<=262144{if let Ok(s)=String::from_utf8(m.data.to_vec()){shared.control_observation.inbound_messages.fetch_add(1,Ordering::Relaxed);shared.emit(RtcEvent::DataMessage(s));}else{shared.control_observation.inbound_invalid.fetch_add(1,Ordering::Relaxed);}}else{shared.control_observation.inbound_invalid.fetch_add(1,Ordering::Relaxed);}},Some(DataChannelEvent::OnClose)|None=>break,_=>{}},
   c=ctrl.recv()=>match c{Some(Ctrl::Stats)=>{let r=pc.get_stats(Instant::now(),StatsSelector::None).await;let mut measured=None;if let Some(t)=r.transport(){if let Some(RTCStatsReportEntry::IceCandidatePair(p))=r.get(&t.selected_candidate_pair_id){let ms=p.current_round_trip_time*1000.0;if p.nominated&&ms.is_finite()&&ms>0.0{measured=Some(ms);if let Ok(mut s)=shared.stats.lock(){s.rtt_ms=ms;}}}}let buffered=timeout(Duration::from_millis(50),dc.outstanding_bytes()).await.ok().and_then(|x|x.ok());shared.update_rate(measured,buffered);},Some(Ctrl::Answer(_,r))=>{let _=r.send(Err(err("answer already applied")));},None=>break}
  }}
  let _=workers_stop.0.send(true);let _=timeout(Duration::from_secs(1),dw).await;let _=timeout(Duration::from_secs(1),vw).await;let _=timeout(Duration::from_secs(1),aw).await;feed.abort();let _=feed.await;audio_feed.abort();let _=audio_feed.await;Ok(())
+}
+
+#[cfg(all(test,target_os="macos"))]
+mod direct_mode_tests{
+ use super::*;
+ // The production peer only offers, so a bare webrtc answerer stands in for the remote service.
+ #[derive(Clone)]struct Remote{gather:mpsc::Sender<()>}
+ #[async_trait::async_trait]impl PeerConnectionEventHandler for Remote{
+  async fn on_ice_gathering_state_change(&self,s:RTCIceGatheringState){if s==RTCIceGatheringState::Complete{let _=self.gather.try_send(());}}
+ }
+ #[tokio::test(flavor="multi_thread")]
+ async fn direct_mode_connects_and_exchanges_events_over_host_candidates(){
+  let started=Instant::now();
+  let(peer,mut events)=CompatRtcPeer::new(RustRtcConfig{turn:None}).unwrap();
+  while !peer.shared().gather_done.load(Ordering::Acquire){assert!(started.elapsed()<Duration::from_secs(5),"{:?}",peer.shared().failure());tokio::time::sleep(Duration::from_millis(5)).await;}
+  println!("direct gather took {:?}",started.elapsed());
+  let offer=peer.offer_sdp().unwrap();assert!(offer.contains("typ host"));
+  let(g,mut gathered)=mpsc::channel(1);let mut engine=MediaEngine::default();
+  engine.register_codec(vcodec(),RtpCodecKind::Video).unwrap();engine.register_codec(acodec(),RtpCodecKind::Audio).unwrap();
+  let remote=PeerConnectionBuilder::new().with_configuration(RTCConfigurationBuilder::new().build()).with_handler(Arc::new(Remote{gather:g})).with_media_engine(engine).with_runtime(default_runtime().unwrap()).with_udp_addrs(vec!["0.0.0.0:0"]).build().await.unwrap();
+  let dc=remote.create_data_channel("events",Some(RTCDataChannelInit{negotiated:Some(0),ordered:true,..Default::default()})).await.unwrap();
+  remote.set_remote_description(RTCSessionDescription::offer(offer).unwrap()).await.unwrap();
+  let answer=remote.create_answer(None).await.unwrap();remote.set_local_description(answer).await.unwrap();
+  timeout(Duration::from_secs(5),gathered.recv()).await.unwrap();
+  let answer=remote.local_description().await.unwrap().sdp;
+  let peer=Arc::new(peer);let p=peer.clone();tokio::task::spawn_blocking(move||p.set_answer_sdp(&answer)).await.unwrap().unwrap();
+  timeout(Duration::from_secs(10),async{while !peer.audio_ready(){tokio::time::sleep(Duration::from_millis(10)).await;}}).await.unwrap_or_else(|_|panic!("not connected: {:?}",peer.shared().failure()));
+  let p=peer.clone();assert!(tokio::task::spawn_blocking(move||p.send_json(r#"{"type":"computer.command.results"}"#)).await.unwrap());
+  let got=timeout(Duration::from_secs(5),async{loop{match dc.poll().await{Some(DataChannelEvent::OnMessage(m))=>break String::from_utf8(m.data.to_vec()).unwrap(),Some(_)=>{},None=>panic!("channel closed")}}}).await.unwrap();
+  assert!(got.contains("computer.command.results"));
+  dc.try_send_text(r#"{"type":"session.created"}"#).await.unwrap();
+  let RtcEvent::DataMessage(m)=timeout(Duration::from_secs(5),events.recv()).await.unwrap().unwrap()else{panic!("closed")};assert!(m.contains("session.created"));
+  assert!(peer.push_audio_pcm16_48k_mono(&[0;960]));
+  let p=peer.clone();assert!(tokio::task::spawn_blocking(move||p.close_for_retry()).await.unwrap());let _=remote.close().await;
+ }
+ #[test]fn a_present_lease_is_still_validated(){
+  let turn=TurnLease{url:"turn:example.com:3478".into(),username:"u".into(),credential:"c".into()};
+  assert!(CompatRtcPeer::new(RustRtcConfig{turn:Some(turn)}).is_err());
+ }
 }

@@ -2,22 +2,35 @@
 //! glass/gradient surfaces, theme palettes, multi-line GDI luminance text blender, and audio chimes.
 //! Zero heavy graphics crate bloat; guarantees crisp alpha on high-DPI layered Win32 windows.
 
+// The macOS build shares the data model below but has no native window to draw it in.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
+use crate::platform::native;
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+#[cfg(target_os = "windows")]
 use std::collections::HashMap;
+#[cfg(target_os = "windows")]
 use std::ptr;
+#[cfg(target_os = "windows")]
 use std::sync::{Mutex, OnceLock};
 
 // Bundled open-source Apple-like typefaces (SIL OFL 1.1):
 // - Inter v4.1 (open-source counterpart to Apple SF Pro)
 // - JetBrains Mono (open-source counterpart to Apple SF Mono)
+#[cfg(target_os = "windows")]
 const INTER_REGULAR_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+#[cfg(target_os = "windows")]
 const INTER_MEDIUM_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
+#[cfg(target_os = "windows")]
 const INTER_SEMIBOLD_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+#[cfg(target_os = "windows")]
 const INTER_BOLD_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
 pub const INTER_VARIABLE_WOFF2: &[u8] = include_bytes!("../../assets/fonts/InterVariable.woff2");
 pub const JB_MONO_REGULAR_TTF: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 pub const JB_MONO_MEDIUM_TTF: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf");
 
+#[cfg(target_os = "windows")]
 struct FontSystemInfo {
     cjk_regular: &'static str,
     cjk_medium: &'static str,
@@ -25,13 +38,17 @@ struct FontSystemInfo {
     bundled_loaded: usize,
 }
 
+#[cfg(target_os = "windows")]
 static FONT_SYSTEM: OnceLock<FontSystemInfo> = OnceLock::new();
+#[cfg(target_os = "windows")]
 static PAIRED_CJK_FONTS: OnceLock<Mutex<HashMap<isize, isize>>> = OnceLock::new();
 
+#[cfg(target_os = "windows")]
 fn paired_font_map() -> &'static Mutex<HashMap<isize, isize>> {
     PAIRED_CJK_FONTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(target_os = "windows")]
 /// Loads embedded open-source Inter & JetBrains Mono fonts into this Win32 process once
 /// and probes the best installed Apple-like open-source CJK companion (PingFang / Noto Sans SC).
 pub fn ensure_apple_fonts_loaded() -> &'static str {
@@ -98,6 +115,7 @@ pub fn ensure_apple_fonts_loaded() -> &'static str {
     info.cjk_regular
 }
 
+#[cfg(target_os = "windows")]
 fn paired_cjk_for(font: win32::HFONT) -> Option<win32::HFONT> {
     if font.is_null() {
         return None;
@@ -157,6 +175,7 @@ fn split_font_runs(text: &str) -> Vec<(bool, &str)> {
     runs
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn measure_run_px(hdc: win32::HDC, font: win32::HFONT, s: &str) -> i32 {
     if s.is_empty() {
         return 0;
@@ -168,6 +187,7 @@ unsafe fn measure_run_px(hdc: win32::HDC, font: win32::HFONT, s: &str) -> i32 {
     sz.cx.max(0)
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn measure_dual_line_px(
     hdc: win32::HDC,
     primary: win32::HFONT,
@@ -182,6 +202,7 @@ unsafe fn measure_dual_line_px(
     total
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn wrap_dual_lines(
     hdc: win32::HDC,
     primary: win32::HFONT,
@@ -261,6 +282,7 @@ unsafe fn wrap_dual_lines(
     lines
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn truncate_dual_ellipsis(
     hdc: win32::HDC,
     primary: win32::HFONT,
@@ -291,6 +313,7 @@ unsafe fn truncate_dual_ellipsis(
     out
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn draw_dual_line(
     hdc: win32::HDC,
     primary: win32::HFONT,
@@ -350,7 +373,7 @@ impl ThemePalette {
         let dark = match theme_setting {
             "light" => false,
             "dark" => true,
-            _ => win32::system_prefers_dark_mode(),
+            _ => native::system_prefers_dark_mode(),
         };
         if dark {
             Self::dark()
@@ -1289,6 +1312,7 @@ pub fn parse_skydive_color(raw: Option<&str>, fallback: (u8, u8, u8, f32)) -> (u
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn measure_text_width(font: win32::HFONT, text: &str) -> i32 {
     if text.is_empty() {
         return 0;
@@ -1318,6 +1342,7 @@ pub fn measure_text_width(font: win32::HFONT, text: &str) -> i32 {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn measure_wrapped_text_height(font: win32::HFONT, text: &str, max_width_px: i32) -> i32 {
     if text.is_empty() || max_width_px <= 4 {
         return 0;
@@ -1362,6 +1387,7 @@ pub fn measure_wrapped_text_height(font: win32::HFONT, text: &str, max_width_px:
     }
 }
 
+#[cfg(target_os = "windows")]
 #[allow(clippy::too_many_arguments)]
 pub fn blend_gdi_text(
     buf: &mut [u32],
@@ -1376,6 +1402,7 @@ pub fn blend_gdi_text(
     blend_gdi_text_alpha(buf, w, h, font, text, rect, fmt, color, 1.0);
 }
 
+#[cfg(target_os = "windows")]
 #[allow(clippy::too_many_arguments)]
 pub fn blend_gdi_text_alpha(
     buf: &mut [u32],
@@ -1515,6 +1542,7 @@ pub fn blend_gdi_text_alpha(
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn present_layered_argb(
     hwnd: win32::HWND,
     win_x: i32,
@@ -1577,6 +1605,7 @@ pub fn present_layered_argb(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn create_raw_font(face: &str, px_height: f32, weight: i32) -> win32::HFONT {
     let wface = win32::wide(face);
     unsafe {
@@ -1599,6 +1628,7 @@ fn create_raw_font(face: &str, px_height: f32, weight: i32) -> win32::HFONT {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn create_cjk_companion_font(px_height: f32, weight: i32) -> win32::HFONT {
     let _ = ensure_apple_fonts_loaded();
     let info = FONT_SYSTEM.get().unwrap();
@@ -1617,6 +1647,7 @@ fn create_cjk_companion_font(px_height: f32, weight: i32) -> win32::HFONT {
     }
 }
 
+#[cfg(target_os = "windows")]
 /// Creates a Win32 font for single-HFONT native controls (EDIT / COMBOBOX / BUTTON)
 /// using our resolved open-source Apple-like CJK typeface (PingFang SC / Noto Sans SC).
 pub fn create_cjk_control_font(px_height: f32, weight: i32) -> win32::HFONT {
@@ -1635,6 +1666,7 @@ pub fn create_cjk_control_font(px_height: f32, weight: i32) -> win32::HFONT {
     }
 }
 
+#[cfg(target_os = "windows")]
 /// Creates an open-source Apple-like UI font:
 /// - Sans (`"Inter"`, `"SF Pro"`, `"Segoe UI"`, `"sans"`): bundled Inter v4.1 + paired CJK (Noto Sans SC / PingFang SC)
 /// - Mono (`"JetBrains Mono"`, `"SF Mono"`, `"Cascadia Mono"`, `"mono"`): bundled JetBrains Mono + paired CJK
@@ -1676,6 +1708,7 @@ pub fn create_ui_font(face: &str, px_height: f32, weight: i32) -> win32::HFONT {
     primary
 }
 
+#[cfg(target_os = "windows")]
 /// Deletes an HFONT created by `create_ui_font` along with its paired CJK HFONT.
 pub fn delete_ui_font(font: win32::HFONT) {
     if font.is_null() {
@@ -1709,6 +1742,13 @@ pub fn play_chime(kind: ChimeKind, enabled: bool) {
         return;
     }
     let wav = build_chime_wav(kind);
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        if let Err(e) = crate::media::audio::play_wav_pcm16_mono(&wav) {
+            crate::core::logx::warn("AUDIO", &format!("Chime not played: {e}"));
+        }
+    });
+    #[cfg(target_os = "windows")]
     std::thread::spawn(move || unsafe {
         // Keep buffer alive for playback (~260ms)
         let _ = win32::PlaySoundW(
@@ -1764,6 +1804,15 @@ fn build_chime_wav(kind: ChimeKind) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn mixed_text_splits_into_latin_and_cjk_runs() {
+        assert_eq!(
+            split_font_runs("Stop 停止"),
+            vec![(true, "Stop "), (false, "停止")]
+        );
+    }
+
+    #[cfg(target_os = "windows")]
     #[test]
     fn bundled_apple_like_fonts_load_and_split_runs() {
         let cjk = ensure_apple_fonts_loaded();

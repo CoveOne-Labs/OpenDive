@@ -1,12 +1,12 @@
-//! OpenDive (`opendive`): High-performance Rust Windows alternative client for OpenAI Skydive.
+//! OpenDive (`opendive`): High-performance Rust Windows & macOS alternative client for OpenAI Skydive.
 //!
 //! Architecture:
 //! - `core/`     : CPA/Codex multi-account pool, OAuth refresh, live quota check, logging, proxy detection, session orchestrator
 //! - `net/`      : `rustls` HTTP/2 signaling with fast IPv4/proxy failover + safe `SkydiveRTC.dll` WebRTC wrapper
 //! - `media/`    : Desktop/PrintWindow H.264 video capture pipeline + 48 kHz mono PCM16 FIFO microphone streamer
 //! - `input/`    : Streaming `computer.commands` accumulator + Win32 `SendInput`/`PostMessageW` executor
-//! - `platform/` : Minimal zero-bloat Win32 FFI bindings
-//! - `ui/`       : Always-on-top SDF anti-aliased floating pill UI with native Win32 `EDIT` IME
+//! - `platform/` : Minimal zero-bloat Win32 / macOS framework FFI bindings
+//! - `ui/`       : Always-on-top SDF anti-aliased floating pill UI with native Win32 `EDIT` IME (Web panel + system alerts on macOS)
 //! - `web/`      : Zero-dependency embedded local Web Management Panel (`127.0.0.1`, CPA-compatible JSON import)
 
 mod core;
@@ -14,12 +14,17 @@ mod input;
 mod media;
 mod net;
 mod platform;
+#[cfg(target_os = "windows")]
+mod ui;
+#[cfg(target_os = "macos")]
+#[path = "ui/macos.rs"]
 mod ui;
 mod web;
 
 use core::accounts::SharedAppState;
 use core::logx;
 use core::session::{self, SessionConfig, UiEvent};
+#[cfg(target_os = "windows")]
 use platform::win32;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
@@ -224,18 +229,18 @@ fn print_help() {
         "OpenDive — Fast Rust alternative client for OpenAI Skydive (CPA / Codex pool)\n\
          \n\
          USAGE:\n\
-           opendive.exe [OPTIONS]\n\
+           {} [OPTIONS]\n\
          \n\
          OPTIONS:\n\
            --panel                    Open local Web Management Panel in browser on launch\n\
-           --panel-only               Run only the local Web Management Panel (no floating pill)\n\
+           --panel-only               Run only the local Web Management Panel (no {})\n\
            --panel-port <PORT>        Preferred local port for management panel (default: 17891)\n\
            --headless                 Run without floating UI and print JSON summary\n\
            --prompt <TEXT>            Initial prompt/task instruction\n\
            --model <MODEL>            Override model name (default from panel settings: sd-fast)\n\
            --reasoning <LEVEL>        low | medium | high\n\
            --fps <N>                  Video stream frame rate (1..30)\n\
-           --window-title <TITLE>     Target a specific Win32 window (PrintWindow mode)\n\
+           --window-title <TITLE>     Target a specific {}\n\
            --proof-file <PATH>        Stop after JSON file contains verified=true\n\
            --save-frame <PATH.png>    Save final captured frame PNG\n\
            --timeout <SECS>           Max session duration in headless / panel-only mode\n\
@@ -247,10 +252,16 @@ fn print_help() {
            --lora-key <KEY>           Bearer API key for custom LoRA server\n\
            --max-steps <N>            Max visual control steps in custom_lora mode (default: 20)\n\
            --log <PATH>               Custom log file path\n\
-           --smoke-ui <MS>            Open floating pill UI and auto-close after MS\n\
-           --ui-screenshot <PATH.png> Save rendered UI pill screenshot\n\
-           --preview-error <TEXT>     Show error status pill preview in UI mode\n\
-           -h, --help                 Show this help message"
+           --smoke-ui <MS>            Open {} and auto-close after MS\n\
+           --ui-screenshot <PATH.png> Save rendered UI pill screenshot{}\n\
+           --preview-error <TEXT>     Show error status pill preview in UI mode{}\n\
+           -h, --help                 Show this help message",
+        if cfg!(windows) { "opendive.exe" } else { "opendive" },
+        if cfg!(windows) { "floating pill" } else { "session controls" },
+        if cfg!(windows) { "Win32 window (PrintWindow mode)" } else { "window" },
+        if cfg!(windows) { "floating pill UI" } else { "the session UI" },
+        if cfg!(windows) { "" } else { " (Windows only)" },
+        if cfg!(windows) { "" } else { " (Windows only)" },
     );
 }
 
@@ -262,6 +273,7 @@ fn main() {
     }
 
     // A private console from Explorer can obscure and own focus instead of the user's app.
+    #[cfg(target_os = "windows")]
     if !args.headless && !args.panel_only && args.smoke_ui_ms.is_none() {
         #[link(name="kernel32")] extern "system" {
             fn GetConsoleProcessList(ids:*mut u32, count:u32)->u32;
@@ -273,6 +285,12 @@ fn main() {
     logx::init(args.log_path.as_deref());
     let shared = Arc::new(SharedAppState::load_or_init());
 
+    #[cfg(target_os = "macos")]
+    if args.preview_audit_screenshot.is_some() {
+        eprintln!("--preview-audit-screenshot renders the Win32 audit modal and is not available on macOS");
+        std::process::exit(1);
+    }
+    #[cfg(target_os = "windows")]
     if let Some(ref audit_path) = args.preview_audit_screenshot {
         let rev = core::safety::build_preview_audit_review();
         let theme = args.preview_theme.as_deref().unwrap_or("dark");
@@ -363,6 +381,7 @@ fn run_panel_only(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
 }
 
 fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
+    #[cfg(target_os = "windows")]
     win32::enable_dpi_awareness();
     let settings = shared.store.lock().unwrap().settings();
     let cfg = SessionConfig {

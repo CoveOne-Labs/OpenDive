@@ -6,20 +6,27 @@
 //! - Supports drawing strokes, rects, circles, labels, clearing, and saving copies (`*.skydivecanvas` + `.png`)
 //!   into `%APPDATA%\OpenDive\canvases\`.
 
+// The macOS build shares the data model below but has no native window to draw it in.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
 use crate::core::accounts::opendive_data_dir;
 use crate::core::logx;
+#[cfg(target_os = "windows")]
 use crate::media::capture;
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+use crate::ui::render::parse_skydive_color;
+#[cfg(target_os = "windows")]
 use crate::ui::render::{
     blend_gdi_text, create_ui_font, delete_ui_font, draw_circle_aa, draw_colored_shadow_pill,
     draw_glass_pill,
-    draw_ring_aa, draw_segment_aa_alpha, draw_stroke_pill_only, parse_skydive_color,
-    present_layered_argb,
+    draw_ring_aa, draw_segment_aa_alpha, draw_stroke_pill_only, present_layered_argb,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
+#[cfg(target_os = "windows")]
 use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
@@ -110,11 +117,15 @@ impl CanvasManager {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| format!("canvas_{}", &Uuid::new_v4().simple().to_string()[..6]));
+        #[cfg(target_os = "windows")]
         let mut spawn_needed = false;
         let doc = {
             let mut g = self.docs.lock().unwrap();
             let entry = g.entry(cid.clone()).or_insert_with(|| {
-                spawn_needed = true;
+                #[cfg(target_os = "windows")]
+                {
+                    spawn_needed = true;
+                }
                 CanvasDoc {
                     id: cid.clone(),
                     title: title
@@ -143,6 +154,7 @@ impl CanvasManager {
             entry.revision = entry.revision.wrapping_add(1);
             entry.clone()
         };
+        #[cfg(target_os = "windows")]
         if spawn_needed {
             let cid_clone = doc.id.clone();
             let _ = std::thread::Builder::new()
@@ -218,6 +230,9 @@ impl CanvasManager {
             g.remove(id).map(|d| d.hwnd_raw)
         };
         if let Some(raw) = hwnd {
+            #[cfg(target_os = "macos")]
+            let _ = raw;
+            #[cfg(target_os = "windows")]
             if raw != 0 {
                 unsafe {
                     win32::PostMessageW(raw as win32::HWND, win32::WM_CLOSE, 0, 0);
@@ -246,9 +261,12 @@ impl CanvasManager {
     }
 }
 
+#[cfg(target_os = "windows")]
 const CANVAS_HEADER_H: f32 = 42.0;
+#[cfg(target_os = "windows")]
 const CANVAS_TIMER_ID: usize = 77;
 
+#[cfg(target_os = "windows")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CanvasHit {
     None,
@@ -259,6 +277,7 @@ enum CanvasHit {
     Board,
 }
 
+#[cfg(target_os = "windows")]
 struct CanvasWinState {
     id: String,
     hwnd: win32::HWND,
@@ -279,6 +298,7 @@ struct CanvasWinState {
     buf: Vec<u32>,
 }
 
+#[cfg(target_os = "windows")]
 impl CanvasWinState {
     fn hit_test(&self, x: f32, y: f32) -> CanvasHit {
         let w = self.win_w as f32;
@@ -414,6 +434,7 @@ impl CanvasWinState {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn run_canvas_window(id: String) {
     unsafe {
         let doc = match canvas_manager().docs.lock().ok().and_then(|m| m.get(&id).cloned()) {
@@ -509,6 +530,7 @@ fn run_canvas_window(id: String) {
     }
 }
 
+#[cfg(target_os = "windows")]
 unsafe extern "system" fn canvas_wnd_proc(
     hwnd: win32::HWND,
     msg: win32::UINT,

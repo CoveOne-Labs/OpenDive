@@ -57,6 +57,15 @@ pub async fn start_panel_server(
     Ok(url)
 }
 
+#[cfg(target_os = "macos")]
+pub fn open_in_browser(url: &str) {
+    match std::process::Command::new("/usr/bin/open").arg(url).status() {
+        Ok(s) if s.success() => {}
+        _ => logx::warn("WEB", &format!("No browser opened; visit {} yourself", url)),
+    }
+}
+
+#[cfg(target_os = "windows")]
 pub fn open_in_browser(url: &str) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -401,8 +410,15 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<SharedAppState>) ->
                 let store = state.store.lock().unwrap();
                 let live = state.live.lock().unwrap().clone();
                 let panel_url = state.panel_url();
+                // The floating capsule owns these controls on Windows.
+                #[cfg(target_os = "windows")]
+                let session_controls = Value::Null;
+                #[cfg(target_os = "macos")]
+                let session_controls = ui::session_controls();
                 let vfs = state.vfs.lock().unwrap();
                 json!({
+                    "platform": std::env::consts::OS,
+                    "session_controls": session_controls,
                     "panel_url": panel_url,
                     "data_dir": store.data_dir().to_string_lossy(),
                     "live": live,

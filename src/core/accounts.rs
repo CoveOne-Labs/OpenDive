@@ -365,6 +365,10 @@ pub fn opendive_data_dir() -> PathBuf {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         return PathBuf::from(profile).join(".opendive");
     }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = crate::platform::home_dir() {
+        return home.join("Library/Application Support/OpenDive");
+    }
     PathBuf::from(".opendive")
 }
 
@@ -782,8 +786,8 @@ impl AccountStore {
                 files.push((codex_p, "codex-auth".to_string()));
             }
         }
-        if let Ok(profile) = std::env::var("USERPROFILE") {
-            let cpa_dir = PathBuf::from(&profile).join(".cli-proxy-api");
+        if let Some(profile) = crate::platform::home_dir() {
+            let cpa_dir = profile.join(".cli-proxy-api");
             collect_json_files(&cpa_dir, "cpa-dir", &mut files);
         }
         if let Some(dir) = custom_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -1194,7 +1198,7 @@ pub async fn check_wham_usage(
             .get(WHAM_USAGE_URL)
             .header("Authorization", format!("Bearer {}", auth.access_token))
             .header("Accept", "application/json")
-            .header("User-Agent", "OpenDive/0.1 (Windows)");
+            .header("User-Agent", if cfg!(target_os = "macos") { "OpenDive/0.1 (macOS)" } else { "OpenDive/0.1 (Windows)" });
         if let Some(ref acct) = auth.account_id {
             req = req.header("ChatGPT-Account-ID", acct);
         }

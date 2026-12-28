@@ -5,17 +5,30 @@
 use crate::core::logx;
 use crate::core::recorder::SessionRecorder;
 use crate::net::rtc::RtcPeer;
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+use std::collections::VecDeque;
+#[cfg(target_os = "windows")]
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::play_wav_pcm16_mono;
+#[cfg(target_os = "macos")]
+use macos::{run_audio_queue_capture, run_vad_audio_queue};
+
 const SAMPLE_RATE: u32 = 48_000;
+#[cfg(target_os = "windows")]
 const CHANNELS: u16 = 1;
+#[cfg(target_os = "windows")]
 const BITS_PER_SAMPLE: u16 = 16;
 /// 20 ms at 48 kHz mono PCM16 = 960 i16 samples = 1920 bytes
 const CHUNK_SAMPLES: usize = 960;
+#[cfg(target_os = "windows")]
 const CHUNK_BYTES: usize = CHUNK_SAMPLES * 2;
 const NUM_BUFFERS: usize = 8;
 
@@ -58,6 +71,9 @@ impl MicStreamer {
         let stop_c = stop_flag.clone();
         let observation=Arc::new(MicObservation::default());let observation_c=observation.clone();
         let handle = thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            run_audio_queue_capture(rtc, mic_enabled, mic_level, stop_c, recorder, observation_c);
+            #[cfg(target_os = "windows")]
             if !try_run_wasapi_capture(
                 rtc.clone(),
                 mic_enabled.clone(),
@@ -92,6 +108,7 @@ impl Drop for MicStreamer {
     }
 }
 
+#[cfg(target_os = "windows")]
 /// Official `Skydive.exe`-aligned WASAPI Shared-Mode 48 kHz Microphone Capture (`IAudioClient` + `IAudioCaptureClient`).
 /// Captures hardware-native `48,000 Hz` IEEE float32 (or Kaiser-sinc resampled `48,000 Hz` float32 via `AudioDG`),
 /// preserving full `0–20 kHz` sibilant bandwidth without legacy 1995 `wdmaud.drv` `WAVE_MAPPER` muffling.
@@ -344,6 +361,7 @@ fn try_run_wasapi_capture(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn run_wave_in(
     rtc: Arc<RtcPeer>,
     mic_enabled: Arc<AtomicBool>,
@@ -574,6 +592,9 @@ impl VoiceCommandListener {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_c = stop_flag.clone();
         let handle = thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            run_vad_audio_queue(mic_enabled, mic_level, speaking_now, stop_c, utterance_tx);
+            #[cfg(target_os = "windows")]
             run_vad_wave_in(mic_enabled, mic_level, speaking_now, stop_c, utterance_tx);
         });
         Self {
@@ -596,6 +617,171 @@ impl Drop for VoiceCommandListener {
     }
 }
 
+const PRE_ROLL_CHUNKS: usize = 15; // 300 ms pre-roll so initial syllable is never clipped
+const START_CONSEC_CHUNKS: usize = 4; // 80 ms sustained voice above adaptive threshold
+const END_SILENCE_CHUNKS: usize = 20; // 400 ms trailing pause marks end of spoken instruction
+const MIN_VOICED_CHUNKS: usize = 10; // >= 200 ms active speech (filters clicks/coughs)
+const MAX_UTTERANCE_CHUNKS: usize = 275; // 5.5 s max single utterance (never hangs 10s)
+
+/// Splits the microphone stream into spoken utterances and drives the UI level ring.
+struct VoiceSegmenter {
+    mic_level: Arc<AtomicU32>,
+    speaking_now: Arc<AtomicBool>,
+    utterance_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    smoothed_ui: f32,
+    noise_floor: f32,
+    speech_peak: f32,
+    pre_roll: VecDeque<Vec<i16>>,
+    in_speech: bool,
+    consec_above: usize,
+    silence_run: usize,
+    voiced_chunks: usize,
+    total_chunks: usize,
+    speech_pcm_16k: Vec<i16>,
+}
+
+impl VoiceSegmenter {
+    fn new(
+        mic_level: Arc<AtomicU32>,
+        speaking_now: Arc<AtomicBool>,
+        utterance_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    ) -> Self {
+        Self {
+            mic_level,
+            speaking_now,
+            utterance_tx,
+            smoothed_ui: 0.0,
+            noise_floor: 0.012,
+            speech_peak: 0.0,
+            pre_roll: VecDeque::with_capacity(PRE_ROLL_CHUNKS + 1),
+            in_speech: false,
+            consec_above: 0,
+            silence_run: 0,
+            voiced_chunks: 0,
+            total_chunks: 0,
+            speech_pcm_16k: Vec::new(),
+        }
+    }
+
+    /// Feeds one 20 ms chunk recorded while the mic is enabled.
+    fn push(&mut self, samples_48k: &[i16]) {
+        let ui_rms = compute_rms_norm(samples_48k);
+        self.smoothed_ui = self.smoothed_ui * 0.65 + ui_rms * 0.35;
+        self.mic_level.store(self.smoothed_ui.to_bits(), Ordering::Relaxed);
+
+        let raw_rms = compute_raw_rms(samples_48k);
+        let mut chunk_16k = Vec::with_capacity(CHUNK_SAMPLES / 3);
+        downsample_48k_to_16k(samples_48k, &mut chunk_16k);
+
+        let start_thresh = (self.noise_floor * 2.6).max(0.022);
+
+        if !self.in_speech {
+            if raw_rms > start_thresh {
+                self.consec_above += 1;
+            } else {
+                self.consec_above = 0;
+                self.noise_floor = (self.noise_floor * 0.95 + raw_rms * 0.05).clamp(0.003, 0.045);
+            }
+            self.pre_roll.push_back(chunk_16k);
+            while self.pre_roll.len() > PRE_ROLL_CHUNKS {
+                self.pre_roll.pop_front();
+            }
+            if self.consec_above >= START_CONSEC_CHUNKS {
+                self.in_speech = true;
+                self.speaking_now.store(true, Ordering::SeqCst);
+                self.speech_peak = raw_rms.clamp(0.03, 0.40);
+                self.silence_run = 0;
+                self.voiced_chunks = self.consec_above;
+                self.total_chunks = self.pre_roll.len();
+                self.speech_pcm_16k.clear();
+                for c in &self.pre_roll {
+                    self.speech_pcm_16k.extend_from_slice(c);
+                }
+                self.pre_roll.clear();
+                logx::info(
+                    "AUDIO",
+                    &format!(
+                        "Voice speech start (rms={:.4}, floor={:.4})",
+                        raw_rms, self.noise_floor
+                    ),
+                );
+            }
+        } else {
+            self.speech_pcm_16k.extend_from_slice(&chunk_16k);
+            self.total_chunks += 1;
+            self.speech_peak = self.speech_peak.max(raw_rms).min(0.45);
+
+            // Dynamic end-of-speech threshold: adapts both to ambient floor AND >=80% drop from speaker peak!
+            let keep_thresh = (self.noise_floor * 1.85).max(self.speech_peak * 0.20).max(0.015);
+            if raw_rms >= keep_thresh {
+                self.voiced_chunks += 1;
+                self.silence_run = 0;
+            } else {
+                self.silence_run += 1;
+                self.noise_floor = (self.noise_floor * 0.96 + raw_rms * 0.04).clamp(0.003, 0.045);
+            }
+
+            if self.silence_run >= END_SILENCE_CHUNKS || self.total_chunks >= MAX_UTTERANCE_CHUNKS
+            {
+                self.speaking_now.store(false, Ordering::SeqCst);
+                if self.voiced_chunks >= MIN_VOICED_CHUNKS && self.speech_peak >= 0.028 {
+                    let dur_s = self.speech_pcm_16k.len() as f32 / 16_000.0;
+                    let wav = encode_wav_pcm16_mono(&self.speech_pcm_16k, 16_000);
+                    logx::info(
+                        "AUDIO",
+                        &format!(
+                            "Voice utterance captured ({:.2}s, {} voiced frames, peak={:.3}, {} bytes WAV)",
+                            dur_s,
+                            self.voiced_chunks,
+                            self.speech_peak,
+                            wav.len()
+                        ),
+                    );
+                    let _ = self.utterance_tx.send(wav);
+                } else {
+                    logx::info(
+                        "AUDIO",
+                        &format!(
+                            "Discarded brief/quiet transient ({} voiced frames, peak={:.3})",
+                            self.voiced_chunks, self.speech_peak
+                        ),
+                    );
+                }
+                self.in_speech = false;
+                self.consec_above = 0;
+                self.silence_run = 0;
+                self.voiced_chunks = 0;
+                self.total_chunks = 0;
+                self.speech_peak = 0.0;
+                self.speech_pcm_16k.clear();
+            }
+        }
+    }
+
+    /// Mic muted: flush any partial utterance & reset UI ring
+    fn muted(&mut self) {
+        if self.in_speech {
+            self.in_speech = false;
+            self.speaking_now.store(false, Ordering::SeqCst);
+            self.consec_above = 0;
+            self.silence_run = 0;
+            self.voiced_chunks = 0;
+            self.total_chunks = 0;
+            self.speech_peak = 0.0;
+            self.speech_pcm_16k.clear();
+        }
+        self.pre_roll.clear();
+        self.smoothed_ui *= 0.8;
+        self.mic_level.store(self.smoothed_ui.to_bits(), Ordering::Relaxed);
+    }
+
+    fn finish(&self) {
+        self.speaking_now.store(false, Ordering::SeqCst);
+        self.mic_level.store(0.0f32.to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn run_vad_wave_in(
     mic_enabled: Arc<AtomicBool>,
     mic_level: Arc<AtomicU32>,
@@ -603,14 +789,6 @@ fn run_vad_wave_in(
     stop_flag: Arc<AtomicBool>,
     utterance_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 ) {
-    use std::collections::VecDeque;
-
-    const PRE_ROLL_CHUNKS: usize = 15; // 300 ms pre-roll so initial syllable is never clipped
-    const START_CONSEC_CHUNKS: usize = 4; // 80 ms sustained voice above adaptive threshold
-    const END_SILENCE_CHUNKS: usize = 20; // 400 ms trailing pause marks end of spoken instruction
-    const MIN_VOICED_CHUNKS: usize = 10; // >= 200 ms active speech (filters clicks/coughs)
-    const MAX_UTTERANCE_CHUNKS: usize = 275; // 5.5 s max single utterance (never hangs 10s)
-
     unsafe {
         let event = win32::CreateEventW(ptr::null_mut(), 0, 0, ptr::null());
         if event.is_null() {
@@ -676,16 +854,7 @@ fn run_vad_wave_in(
             "LoRA VAD microphone listener active (48kHz->16kHz peak-relative VAD, 400ms end-silence)",
         );
 
-        let mut smoothed_ui = 0.0f32;
-        let mut noise_floor = 0.012f32;
-        let mut speech_peak = 0.0f32;
-        let mut pre_roll: VecDeque<Vec<i16>> = VecDeque::with_capacity(PRE_ROLL_CHUNKS + 1);
-        let mut in_speech = false;
-        let mut consec_above: usize = 0;
-        let mut silence_run: usize = 0;
-        let mut voiced_chunks: usize = 0;
-        let mut total_chunks: usize = 0;
-        let mut speech_pcm_16k: Vec<i16> = Vec::new();
+        let mut seg = VoiceSegmenter::new(mic_level, speaking_now, utterance_tx);
         let mut next_idx: usize = 0;
 
         while !stop_flag.load(Ordering::Relaxed) {
@@ -694,113 +863,9 @@ fn run_vad_wave_in(
             while drained < NUM_BUFFERS && (hdrs[next_idx].dwFlags & win32::WHDR_DONE) != 0 {
                 let recorded = hdrs[next_idx].dwBytesRecorded as usize;
                 if recorded == CHUNK_BYTES && mic_enabled.load(Ordering::Relaxed) {
-                    let samples_48k = &bufs[next_idx][..CHUNK_SAMPLES];
-                    let ui_rms = compute_rms_norm(samples_48k);
-                    smoothed_ui = smoothed_ui * 0.65 + ui_rms * 0.35;
-                    mic_level.store(smoothed_ui.to_bits(), Ordering::Relaxed);
-
-                    let raw_rms = compute_raw_rms(samples_48k);
-                    let mut chunk_16k = Vec::with_capacity(CHUNK_SAMPLES / 3);
-                    downsample_48k_to_16k(samples_48k, &mut chunk_16k);
-
-                    let start_thresh = (noise_floor * 2.6).max(0.022);
-
-                    if !in_speech {
-                        if raw_rms > start_thresh {
-                            consec_above += 1;
-                        } else {
-                            consec_above = 0;
-                            noise_floor = (noise_floor * 0.95 + raw_rms * 0.05).clamp(0.003, 0.045);
-                        }
-                        pre_roll.push_back(chunk_16k);
-                        while pre_roll.len() > PRE_ROLL_CHUNKS {
-                            pre_roll.pop_front();
-                        }
-                        if consec_above >= START_CONSEC_CHUNKS {
-                            in_speech = true;
-                            speaking_now.store(true, Ordering::SeqCst);
-                            speech_peak = raw_rms.clamp(0.03, 0.40);
-                            silence_run = 0;
-                            voiced_chunks = consec_above;
-                            total_chunks = pre_roll.len();
-                            speech_pcm_16k.clear();
-                            for c in &pre_roll {
-                                speech_pcm_16k.extend_from_slice(c);
-                            }
-                            pre_roll.clear();
-                            logx::info(
-                                "AUDIO",
-                                &format!(
-                                    "Voice speech start (rms={:.4}, floor={:.4})",
-                                    raw_rms, noise_floor
-                                ),
-                            );
-                        }
-                    } else {
-                        speech_pcm_16k.extend_from_slice(&chunk_16k);
-                        total_chunks += 1;
-                        speech_peak = speech_peak.max(raw_rms).min(0.45);
-
-                        // Dynamic end-of-speech threshold: adapts both to ambient floor AND >=80% drop from speaker peak!
-                        let keep_thresh = (noise_floor * 1.85).max(speech_peak * 0.20).max(0.015);
-                        if raw_rms >= keep_thresh {
-                            voiced_chunks += 1;
-                            silence_run = 0;
-                        } else {
-                            silence_run += 1;
-                            noise_floor = (noise_floor * 0.96 + raw_rms * 0.04).clamp(0.003, 0.045);
-                        }
-
-                        if silence_run >= END_SILENCE_CHUNKS || total_chunks >= MAX_UTTERANCE_CHUNKS
-                        {
-                            speaking_now.store(false, Ordering::SeqCst);
-                            if voiced_chunks >= MIN_VOICED_CHUNKS && speech_peak >= 0.028 {
-                                let dur_s = speech_pcm_16k.len() as f32 / 16_000.0;
-                                let wav = encode_wav_pcm16_mono(&speech_pcm_16k, 16_000);
-                                logx::info(
-                                    "AUDIO",
-                                    &format!(
-                                        "Voice utterance captured ({:.2}s, {} voiced frames, peak={:.3}, {} bytes WAV)",
-                                        dur_s,
-                                        voiced_chunks,
-                                        speech_peak,
-                                        wav.len()
-                                    ),
-                                );
-                                let _ = utterance_tx.send(wav);
-                            } else {
-                                logx::info(
-                                    "AUDIO",
-                                    &format!(
-                                        "Discarded brief/quiet transient ({} voiced frames, peak={:.3})",
-                                        voiced_chunks, speech_peak
-                                    ),
-                                );
-                            }
-                            in_speech = false;
-                            consec_above = 0;
-                            silence_run = 0;
-                            voiced_chunks = 0;
-                            total_chunks = 0;
-                            speech_peak = 0.0;
-                            speech_pcm_16k.clear();
-                        }
-                    }
+                    seg.push(&bufs[next_idx][..CHUNK_SAMPLES]);
                 } else {
-                    // Mic muted: flush any partial utterance & reset UI ring
-                    if in_speech {
-                        in_speech = false;
-                        speaking_now.store(false, Ordering::SeqCst);
-                        consec_above = 0;
-                        silence_run = 0;
-                        voiced_chunks = 0;
-                        total_chunks = 0;
-                        speech_peak = 0.0;
-                        speech_pcm_16k.clear();
-                    }
-                    pre_roll.clear();
-                    smoothed_ui *= 0.8;
-                    mic_level.store(smoothed_ui.to_bits(), Ordering::Relaxed);
+                    seg.muted();
                 }
 
                 hdrs[next_idx].dwBytesRecorded = 0;
@@ -813,8 +878,7 @@ fn run_vad_wave_in(
             }
         }
 
-        speaking_now.store(false, Ordering::SeqCst);
-        mic_level.store(0.0f32.to_bits(), Ordering::Relaxed);
+        seg.finish();
         let _ = win32::waveInStop(hwi);
         let _ = win32::waveInReset(hwi);
         for h in &mut hdrs {

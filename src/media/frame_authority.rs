@@ -1,7 +1,7 @@
 //! Exact outgoing RTP frame receipt + local, read-only current target verification.
 //! Local pixel storage is bounded, never sent by this module or written to disk.
 use crate::input::pointer_guard::{WindowStamp,PointerPin};
-use crate::{platform::win32 as w, ui, net::rtc::RtcPeer};
+use crate::{platform::native as w, ui, net::rtc::RtcPeer};
 use serde::{Serialize,Deserialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -15,9 +15,9 @@ use uuid::Uuid;
 const MAX_RECORDS:usize=80; // bounded approximately 10s at 8fps, never a context-age gate
 const MAX_BYTES:usize=256*1024*1024;
 const OBS_WAIT:Duration=Duration::from_millis(1350); // target verification acquisition, not history lifetime
-#[repr(C)]
+#[cfg(target_os="windows")] #[repr(C)]
 struct GuiThreadInfo{cb_size:u32,flags:u32,active:w::HWND,focus:w::HWND,capture:w::HWND,menu_owner:w::HWND,move_size:w::HWND,caret:w::HWND,caret_rect:w::RECT}
-#[link(name="user32")] extern "system" {
+#[cfg(target_os="windows")] #[link(name="user32")] extern "system" {
  fn GetGUIThreadInfo(id:u32,info:*mut GuiThreadInfo)->w::BOOL;
  fn MonitorFromPoint(pt:w::POINT,flags:u32)->w::HANDLE;
  fn GetDpiForSystem()->u32;
@@ -63,16 +63,25 @@ impl CaptureView {
 }
 fn source_now(target:Option<usize>)->Option<Source>{
  if let Some(h)=target{return WindowStamp::sample(h as w::HWND).map(Source::Window)}
- unsafe{
+ #[cfg(target_os="macos")] {
+  let(wh,dpi)=(w::primary_size(),w::primary_dpi());let monitor=unsafe{w::CGMainDisplayID()} as usize;
+  (monitor!=0&&dpi>0&&wh.0>0&&wh.1>0).then_some(Source::Primary{monitor,dpi,wh})
+ }
+ #[cfg(target_os="windows")] unsafe{
   let monitor=MonitorFromPoint(w::POINT{x:0,y:0},1);let dpi=GetDpiForSystem();
   let wh=(w::GetSystemMetrics(w::SM_CXSCREEN),w::GetSystemMetrics(w::SM_CYSCREEN));
   (!monitor.is_null()&&dpi>0&&wh.0>0&&wh.1>0).then_some(Source::Primary{monitor:monitor as usize,dpi,wh})
  }
 }
-fn foreground()->Option<WindowStamp>{
+#[cfg(target_os="macos")] fn foreground()->Option<WindowStamp>{
+ w::foreground_window().filter(|i|!ui::is_own_window(i)).and_then(|i|WindowStamp::from_info(&i))
+}
+#[cfg(target_os="windows")] fn foreground()->Option<WindowStamp>{
  unsafe {let h=w::GetForegroundWindow();let r=w::GetAncestor(h,w::GA_ROOT);let root=if r.is_null(){h}else{r};if ui::is_own_hwnd(root){return None}WindowStamp::sample(root)}
 }
-fn focused_child(root:&WindowStamp)->Option<Option<WindowStamp>>{
+// Views are not windows on macOS, so focus inside a window cannot be told apart from the window itself.
+#[cfg(target_os="macos")] fn focused_child(root:&WindowStamp)->Option<Option<WindowStamp>>{WindowStamp::sample(root.hwnd()).map(|_|None)}
+#[cfg(target_os="windows")] fn focused_child(root:&WindowStamp)->Option<Option<WindowStamp>>{
  unsafe{
   let mut info:GuiThreadInfo=std::mem::zeroed();info.cb_size=std::mem::size_of::<GuiThreadInfo>() as u32;
   if GetGUIThreadInfo(root.tid,&mut info)==0{return None}
@@ -85,6 +94,16 @@ fn focused_child(root:&WindowStamp)->Option<Option<WindowStamp>>{
 }
 fn view_regions(scope:&Scope)->Option<(Vec<Region>,Option<WindowStamp>)>{
  if let Source::Window(ref a)=scope.source{return Some((vec![Region{rect:a.rect,stamp:Some(a.clone())}],Some(a.clone())))}
+ #[cfg(target_os="macos")] {
+  let g=&scope.geometry;let mut v=Vec::new();
+  for i in w::on_screen_windows(){
+   let r=i.rect;if ui::is_own_window(&i)||r.right<=g.origin_x||r.bottom<=g.origin_y||r.left>=g.origin_x+g.source_width||r.top>=g.origin_y+g.source_height{continue}
+   if v.len()>=128{return None}
+   v.push(Region{rect:[r.left,r.top,r.right,r.bottom],stamp:WindowStamp::from_info(&i)});
+  }
+  Some((v,foreground()))
+ }
+ #[cfg(target_os="windows")] {
  struct Ctx{g:Geometry,v:Vec<Region>,overflow:bool}
  unsafe extern "system" fn callback(h:w::HWND,p:w::LPARAM)->w::BOOL{
   let c=&mut *(p as *mut Ctx);
@@ -97,6 +116,7 @@ fn view_regions(scope:&Scope)->Option<(Vec<Region>,Option<WindowStamp>)>{
  let mut ctx=Ctx{g:scope.geometry.clone(),v:Vec::new(),overflow:false};
  unsafe {w::EnumWindows(Some(callback),&mut ctx as *mut Ctx as w::LPARAM);}
  if ctx.overflow{return None} Some((ctx.v,foreground()))
+ }
 }
 #[derive(Clone)]
 struct LocalFrame {view:CaptureView,raw:Arc<Vec<u8>>,cursor:Option<(i32,i32)>,captured:Instant}

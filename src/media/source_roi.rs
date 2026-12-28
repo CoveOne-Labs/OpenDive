@@ -6,11 +6,13 @@ use serde::{Serialize,Deserialize};use serde_json::{json,Value};
 use std::{sync::{Arc,Mutex,mpsc::{sync_channel,SyncSender},atomic::{AtomicBool,Ordering}},thread::{self,JoinHandle},time::{Duration,Instant}};
 const SPACE:&str="source_physical_px_v1";
 const MAX_SIDE:i32=128;const MAX_PNG:usize=65536;const CHUNK:usize=6144;const MAX_TURN:u32=2;const MAX_SESSION:u32=12;
-#[link(name="user32")] extern "system" {
+#[cfg(target_os="windows")] #[link(name="user32")] extern "system" {
  fn GetThreadDpiAwarenessContext()->*mut std::ffi::c_void;
  fn GetAwarenessFromDpiAwarenessContext(context:*mut std::ffi::c_void)->i32;
 }
-pub(crate) fn physical_pixels_aware()->bool{unsafe{let c=GetThreadDpiAwarenessContext();!c.is_null()&&GetAwarenessFromDpiAwarenessContext(c)==2}}
+// Everything above `platform::macos` is in physical pixels, whatever the display scale.
+#[cfg(target_os="macos")] pub(crate) fn physical_pixels_aware()->bool{true}
+#[cfg(target_os="windows")] pub(crate) fn physical_pixels_aware()->bool{unsafe{let c=GetThreadDpiAwarenessContext();!c.is_null()&&GetAwarenessFromDpiAwarenessContext(c)==2}}
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Region{pub x:i32,pub y:i32,pub width:i32,pub height:i32}

@@ -17,7 +17,7 @@ use crate::media::source_roi::RoiAuthority;
 use crate::net::lora;
 use crate::net::rtc::{RtcEvent, RtcPeer, RtcStats};
 use crate::net::signaling::{self, SignalingError};
-use crate::platform::win32;
+use crate::platform::native;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -327,19 +327,13 @@ pub async fn run_session(
 
     // Optional target window lookup (for automated isolated-desktop tests)
     let (target_hwnd, src_ox, src_oy, src_w, src_h) = if let Some(ref title) = cfg.window_title {
-        let wtitle = win32::wide(title);
-        let hwnd = unsafe { win32::FindWindowW(std::ptr::null(), wtitle.as_ptr()) };
-        if hwnd.is_null() {
+        let Some((hwnd, r)) = native::find_window_by_title(title) else {
             let msg = format!("Target window not found: {}", title);
             emit(UiEvent::Error(msg.clone()));
             shared_state.set_live_status("Error", None, None);
             summary.error = Some(msg);
             return summary;
-        }
-        let mut r = win32::RECT::default();
-        unsafe {
-            win32::GetWindowRect(hwnd, &mut r);
-        }
+        };
         let ww = (r.right - r.left).max(1);
         let hh = (r.bottom - r.top).max(1);
         logx::info(
@@ -875,7 +869,7 @@ pub async fn run_session(
         src_oy,
         src_w,
         src_h,
-        target_hwnd.map(|a| a as win32::HWND),
+        target_hwnd.map(|a| a as native::HWND),
         if target_hwnd.is_some() {
             Some((cursor_ax.clone(), cursor_ay.clone()))
         } else {
@@ -1006,7 +1000,7 @@ pub async fn run_session(
             src_oy,
             src_w,
             src_h,
-            hwnd_addr.map(|a| a as win32::HWND),
+            hwnd_addr.map(|a| a as native::HWND),
             force_kf,
             stop_w.clone(),
         );
@@ -1454,7 +1448,7 @@ pub async fn run_session(
             }
             _ = esc_tick.tick() => {
                 // Official Skydive emergency stop: double-tap Esc within 420ms stops session immediately.
-                let down = win32::is_escape_pressed();
+                let down = native::is_escape_pressed();
                 if down && !prev_esc_down {
                     let now = Instant::now();
                     if let Some(prev) = last_esc_tap {
@@ -2281,12 +2275,7 @@ fn frame_mad_bgr24(
 }
 
 fn current_screen_cursor() -> Option<(i32, i32)> {
-    let mut pt = win32::POINT::default();
-    if unsafe { win32::GetCursorPos(&mut pt) } != 0 {
-        Some((pt.x, pt.y))
-    } else {
-        None
-    }
+    native::cursor_pos()
 }
 
 /// Self-hosted G4 Qwen3-Omni-30B-A3B LoRA closed-loop visual desktop control session.
@@ -2353,19 +2342,13 @@ async fn run_lora_session(
 
     // Optional target window lookup (same PrintWindow + PostMessageW path as Skydive mode)
     let (target_hwnd, src_ox, src_oy, src_w, src_h) = if let Some(ref title) = cfg.window_title {
-        let wtitle = win32::wide(title);
-        let hwnd = unsafe { win32::FindWindowW(std::ptr::null(), wtitle.as_ptr()) };
-        if hwnd.is_null() {
+        let Some((hwnd, r)) = native::find_window_by_title(title) else {
             let msg = format!("Target window not found: {}", title);
             emit(UiEvent::Error(msg.clone()));
             shared_state.set_live_status("Error", None, None);
             summary.error = Some(msg);
             return summary;
-        }
-        let mut r = win32::RECT::default();
-        unsafe {
-            win32::GetWindowRect(hwnd, &mut r);
-        }
+        };
         let ww = (r.right - r.left).max(1);
         let hh = (r.bottom - r.top).max(1);
         logx::info(
@@ -2407,7 +2390,7 @@ async fn run_lora_session(
         src_h,
         lora_w,
         lora_h,
-        target_hwnd.map(|p| p as win32::HWND),
+        target_hwnd.map(|p| p as native::HWND),
     ) {
         Ok(c) => c,
         Err(e) => {
@@ -2436,7 +2419,7 @@ async fn run_lora_session(
         src_oy,
         src_w,
         src_h,
-        target_hwnd.map(|p| p as win32::HWND),
+        target_hwnd.map(|p| p as native::HWND),
         force_kf,
         stop_flag.clone(),
     );
@@ -2653,7 +2636,7 @@ async fn run_lora_session(
         }
 
         // Global Esc emergency kill switch
-        if cfg.interactive && win32::is_escape_pressed() {
+        if cfg.interactive && native::is_escape_pressed() {
             executor.release_all();
             let note = "检测到 Esc 急停 · 已回到待命状态".to_string();
             logx::warn("LORA", &note);
@@ -2916,7 +2899,7 @@ async fn run_lora_session(
         }
 
         // Check Esc & human mouse takeover right before executing OS pointer commands
-        if cfg.interactive && win32::is_escape_pressed() {
+        if cfg.interactive && native::is_escape_pressed() {
             executor.release_all();
             let note = "检测到 Esc 急停 · 已回到待命状态".to_string();
             logx::warn("LORA", &note);
@@ -2951,7 +2934,7 @@ async fn run_lora_session(
         let mut saw_finish = false;
         let mut step_did_pointer = false;
         for cmd in &act.commands {
-            if stop_flag.load(Ordering::Relaxed) || (cfg.interactive && win32::is_escape_pressed())
+            if stop_flag.load(Ordering::Relaxed) || (cfg.interactive && native::is_escape_pressed())
             {
                 break;
             }
@@ -3015,7 +2998,7 @@ async fn run_lora_session(
                 ));
                 break;
             }
-            if cfg.interactive && win32::is_escape_pressed() {
+            if cfg.interactive && native::is_escape_pressed() {
                 let note = "检测到 Esc 急停 · 已回到待命状态".to_string();
                 logx::warn("LORA", &note);
                 current_prompt.clear();

@@ -602,6 +602,25 @@
     <section id="tab-overview" class="tab-panel active">
       <div id="pending-reviews-host"></div>
 
+      <!-- Session controls (macOS: the panel replaces the floating capsule) -->
+      <div class="card" id="session-card" hidden>
+        <h2>
+          <span>会话控制</span>
+          <span class="mono" id="session-perms"></span>
+        </h2>
+        <div class="row" style="margin:0 0 10px">
+          <input id="session-prompt" type="text" placeholder="输入任务指令；留空则进入语音待命" style="flex:1">
+          <button type="button" id="btn-session-submit" class="primary">开始会话</button>
+          <button type="button" id="btn-session-mic">麦克风</button>
+          <button type="button" id="btn-session-stop" class="danger">停止</button>
+        </div>
+        <div id="session-notice" class="code-strip">待命</div>
+        <div class="row" id="session-perm-row" hidden>
+          <span class="mono" style="flex:1">缺少系统权限。授权后请重新启动 OpenDive。</span>
+          <button type="button" id="btn-session-perms" class="sm">请求系统权限</button>
+        </div>
+      </div>
+
       <div class="kpi-grid">
         <div class="kpi">
           <div class="kpi-label">当前任务标题 (TaskPill)</div>
@@ -628,7 +647,7 @@
       <div class="card">
         <h2>
           <span>官方 Skydive 原生弹窗与工具快捷入口</span>
-          <span class="mono">原生 Win32 浮窗实时联动</span>
+          <span class="mono" id="quick-note">原生 Win32 浮窗实时联动</span>
         </h2>
         <div class="quick-grid">
           <button type="button" class="quick-tile" data-ui-act="test_audit">
@@ -828,7 +847,7 @@
               <select id="set-theme">
                 <option value="dark">暗夜玻璃 (Midnight Obsidian)</option>
                 <option value="light">瓷白通透 (Porcelain Mist)</option>
-                <option value="auto">跟随 Windows 深浅色</option>
+                <option value="auto">跟随系统深浅色</option>
               </select>
             </div>
             <div class="field">
@@ -1368,6 +1387,44 @@
       $('lora-box').style.display = (m === 'custom_lora' || m === 'webrtc_lora') ? 'block' : 'none';
     });
 
+    // Session controls. `session_controls` is null on Windows and in --panel-only mode.
+    let isMac = false;
+    let draftShown = false;
+    let sessionActive = false;
+    function renderSessionControls(c) {
+      $('session-card').hidden = !c;
+      if (!c) return;
+      if (!draftShown) { $('session-prompt').value = c.draft || ''; draftShown = true; }
+      sessionActive = c.active;
+      $('btn-session-submit').textContent = c.active ? '发送指令' : '开始会话';
+      $('btn-session-stop').disabled = !c.active;
+      $('btn-session-mic').textContent = c.mic_enabled ? `麦克风开 ${Math.round(c.mic_level * 100)}%` : '麦克风已静音';
+      const mark = { info: '', warn: '⚠️ ', error: '✕ ' }[c.notice.kind] || '';
+      $('session-notice').textContent = mark + (c.notice.text || '待命');
+      const p = c.permissions, yn = (v) => (v ? '✓' : '✕');
+      const mic = { granted: '✓', denied: '✕', not_determined: '首次使用时询问' }[p.microphone];
+      $('session-perms').textContent = `屏幕录制 ${yn(p.screen_recording)} · 辅助功能 ${yn(p.accessibility)} · 麦克风 ${mic}`;
+      $('session-perm-row').hidden = p.screen_recording && p.accessibility;
+    }
+    async function uiAction(action) {
+      await api('/api/ui/action', { method: 'POST', body: JSON.stringify({ action }) });
+      setTimeout(() => loadOverview(false), 150);
+    }
+    async function submitPrompt() {
+      const text = $('session-prompt').value.trim();
+      if (sessionActive && !text) return;
+      try { await uiAction('submit:' + text); $('session-prompt').value = ''; }
+      catch (e) { showToast('发送失败: ' + e.message); }
+    }
+    $('btn-session-submit').addEventListener('click', submitPrompt);
+    $('session-prompt').addEventListener('keydown', (e) => {
+      // isComposing: Enter that only confirms an input-method candidate
+      if (e.key === 'Enter' && !e.isComposing) submitPrompt();
+    });
+    $('btn-session-mic').addEventListener('click', () => uiAction('toggle_mic'));
+    $('btn-session-stop').addEventListener('click', () => uiAction('stop_session'));
+    $('btn-session-perms').addEventListener('click', () => uiAction('request_permissions'));
+
     // Quick native UI launchers
     document.querySelectorAll('[data-ui-act]').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -1378,6 +1435,9 @@
           showToast('已触发高危操作审核弹窗（桌面浮窗与控制台已同步）');
           return;
         }
+        // macOS has no native tool windows; the matching panel tab does the same job.
+        const tab = isMac && { open_notes: 'vfs', open_canvas: 'canvas', open_feedback: 'feedback' }[act];
+        if (tab) { document.querySelector(`.tab-btn[data-tab="${tab}"]`).click(); return; }
         await api('/api/ui/action', { method: 'POST', body: JSON.stringify({ action: act }) });
         showToast('已发送原生窗口指令: ' + act);
       });
@@ -1493,6 +1553,9 @@
       try {
         const d = await api('/api/overview');
         $('kpi-dir').textContent = d.data_dir || '—';
+        isMac = d.platform === 'macos';
+        if (isMac) $('quick-note').textContent = 'macOS 使用本控制台与系统弹窗';
+        renderSessionControls(d.session_controls);
         const live = d.live || {};
         $('live-dot').className = 'dot ' + (live.state === 'Live' ? 'live' : live.state === 'Connecting' ? 'conn' : live.state === 'Error' ? 'err' : '');
         let lt = live.state || 'Idle';
@@ -1513,6 +1576,7 @@
 
     loadOverview(true);
     setInterval(() => loadOverview(false), 3500);
+    setInterval(() => { if (sessionActive) loadOverview(false); }, 1000);
   </script>
 </body>
 </html>

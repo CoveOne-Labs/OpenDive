@@ -410,6 +410,49 @@ pub struct RiskAssessment {
     pub command_preview: String,
 }
 
+/// Mac chords with the same consequences as the Windows ones in `assess_command_risk`.
+#[cfg(target_os = "macos")]
+fn assess_mac_hotkey(
+    keys: &[String],
+    fg_app: &str,
+    fg_title: &str,
+    strict: bool,
+) -> Option<RiskAssessment> {
+    let any = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
+    if !any(&["cmd", "command", "win", "meta", "super", "right_win"]) {
+        return None;
+    }
+    let shift = any(&["shift", "left_shift", "right_shift"]);
+    let option = any(&["alt", "option", "left_alt", "right_alt"]);
+    let delete = any(&["delete", "del", "backspace", "bksp"]);
+    let (level, category, title, action) = if delete && (option || (shift && fg_app == "finder")) {
+        (RiskLevel::Critical, "hotkey_permanent_delete", "检测到永久删除快捷键", "永久删除或清空废纸篓")
+    } else if delete && shift {
+        (RiskLevel::High, "hotkey_clear_data", "检测到清除浏览器/系统数据快捷键", "清除数据")
+    } else if any(&["q"]) && shift {
+        (RiskLevel::High, "hotkey_log_out", "检测到退出登录快捷键", "退出登录")
+    } else if any(&["q"]) || (option && any(&["escape", "esc"])) {
+        (RiskLevel::High, "hotkey_close_app", "检测到退出应用操作", "退出应用")
+    } else if strict && (delete || any(&["w"])) {
+        (RiskLevel::Medium, "strict_hotkey", "严格模式 · 删除/关闭键审核", "删除或关闭")
+    } else {
+        return None;
+    };
+    let preview = keys.join("+");
+    Some(RiskAssessment {
+        level,
+        category: category.to_string(),
+        title: title.to_string(),
+        action_label: format!("{action} ({preview})"),
+        detail: format!(
+            "即将向前台窗口「{}」发送 {}，可能导致数据丢失。请确认是否允许继续。",
+            short_title(fg_title),
+            preview
+        ),
+        command_preview: format!("hotkey({preview})"),
+    })
+}
+
 /// Evaluates whether an incoming `computer.*` command is high-risk under the active safety policy.
 /// Policies: `"server_only"` | `"high_risk"` (default) | `"strict"`.
 pub fn assess_command_risk(
@@ -453,6 +496,11 @@ pub fn assess_command_risk(
         }
         let has = |k: &str| keys.iter().any(|x| x == k);
         let preview = keys.join("+");
+
+        #[cfg(target_os = "macos")]
+        if let Some(risk) = assess_mac_hotkey(&keys, &fg_app_lc, fg_title, strict) {
+            return Some(risk);
+        }
 
         if has("shift") && (has("delete") || has("del")) {
             return Some(RiskAssessment {
@@ -525,7 +573,7 @@ pub fn assess_command_risk(
         let lc = txt.to_ascii_lowercase();
         let is_terminal = matches!(
             fg_app_lc.as_str(),
-            "wt" | "cmd" | "powershell" | "pwsh" | "conhost" | "windowsterminal"
+            "wt" | "terminal" | "cmd" | "powershell" | "pwsh" | "conhost" | "windowsterminal"
         ) || fg_title_lc.contains("powershell")
             || fg_title_lc.contains("command prompt")
             || fg_title_lc.contains("cmd.exe")
@@ -550,6 +598,8 @@ pub fn assess_command_risk(
             ("net user", "修改系统账户权限"),
             ("icacls ", "修改文件系统权限"),
             ("invoke-expression", "动态执行远程/未知脚本"),
+            ("diskutil erase", "抹掉磁盘或宗卷"),
+            ("sudo rm", "以管理员权限删除文件"),
             ("| sh", "管道执行远程 Shell 脚本"),
             ("| bash", "管道执行远程 Shell 脚本"),
         ];
@@ -674,6 +724,22 @@ mod tests {
         assert!(assess_command_risk(&safe, "chrome", "Google", "high_risk").is_none());
 
         assert!(assess_command_risk(&del, "explorer", "Documents", "server_only").is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_command_key_hotkeys_are_reviewed() {
+        let risk = |keys: &[&str], app: &str, policy: &str| {
+            let cmd = json!({"type": "computer.hotkey", "keys": keys});
+            assess_command_risk(&cmd, app, "Documents", policy).map(|r| r.category)
+        };
+        assert_eq!(risk(&["cmd", "q"], "safari", "high_risk").as_deref(), Some("hotkey_close_app"));
+        assert_eq!(risk(&["cmd", "shift", "q"], "safari", "high_risk").as_deref(), Some("hotkey_log_out"));
+        assert_eq!(risk(&["cmd", "option", "delete"], "finder", "high_risk").as_deref(), Some("hotkey_permanent_delete"));
+        assert_eq!(risk(&["cmd", "shift", "delete"], "finder", "high_risk").as_deref(), Some("hotkey_permanent_delete"));
+        assert_eq!(risk(&["cmd", "c"], "finder", "strict"), None);
+        assert_eq!(risk(&["cmd", "w"], "safari", "high_risk"), None);
+        assert_eq!(risk(&["cmd", "w"], "safari", "strict").as_deref(), Some("strict_hotkey"));
     }
 
     #[test]

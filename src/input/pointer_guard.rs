@@ -1,12 +1,11 @@
-//! Pure coordinate conversion plus strict, read-only Win32 pointer target identity.
+//! Pure coordinate conversion plus strict, read-only native pointer target identity.
 //! No input or automatic recovery is dispatched here.
-use crate::{platform::win32 as w,ui};
-use std::ffi::c_void;
-#[repr(C)] #[derive(Default)] struct FileTime {low:u32,high:u32}
-#[link(name="kernel32")] extern "system" {
+use crate::{platform::native as w,ui};
+#[cfg(target_os="windows")] #[repr(C)] #[derive(Default)] struct FileTime {low:u32,high:u32}
+#[cfg(target_os="windows")] #[link(name="kernel32")] extern "system" {
  fn GetProcessTimes(process:w::HANDLE,creation:*mut FileTime,exit:*mut FileTime,kernel:*mut FileTime,user:*mut FileTime)->w::BOOL;
 }
-#[link(name="user32")] extern "system" {
+#[cfg(target_os="windows")] #[link(name="user32")] extern "system" {
  fn IsWindow(hwnd:w::HWND)->w::BOOL;
  fn IsWindowEnabled(hwnd:w::HWND)->w::BOOL;
  fn GetClientRect(hwnd:w::HWND,rect:*mut w::RECT)->w::BOOL;
@@ -20,7 +19,7 @@ impl WindowStamp {
  pub fn sample(hwnd:w::HWND)->Option<Self>{Self::sample_identity(hwnd,true)}
  // Separate app-open authority only. Never use hidden/minimized stamps for coordinate input.
  pub fn sample_any_visibility(hwnd:w::HWND)->Option<Self>{Self::sample_identity(hwnd,false)}
- fn sample_identity(hwnd:w::HWND,visible:bool)->Option<Self>{
+ #[cfg(target_os="windows")] fn sample_identity(hwnd:w::HWND,visible:bool)->Option<Self>{
   unsafe{
    if hwnd.is_null()||IsWindow(hwnd)==0||(visible&&(w::IsWindowVisible(hwnd)==0||w::IsIconic(hwnd)!=0)){return None}
    let mut pid=0;let tid=w::GetWindowThreadProcessId(hwnd,&mut pid);if pid==0||tid==0{return None}
@@ -36,11 +35,24 @@ impl WindowStamp {
    Some(Self{hwnd:hwnd as usize,pid,tid,creation:(c.high as u64)<<32|c.low as u64,rect:[r.left,r.top,r.right,r.bottom],dpi,class:name[..n as usize].to_vec()})
   }
  }
+ #[cfg(target_os="macos")] fn sample_identity(hwnd:w::HWND,visible:bool)->Option<Self>{
+  let i=w::window_info(hwnd)?;if visible&&!i.on_screen{return None}
+  Self::from_info(&i)
+ }
+ // Lets callers that already hold a window list stamp all of it from one snapshot.
+ #[cfg(target_os="macos")] pub fn from_info(i:&w::WindowInfo)->Option<Self>{
+  let r=i.rect;if i.pid==0||r.right<=r.left||r.bottom<=r.top{return None}
+  let creation=w::process_start_time(i.pid)?;let app=w::app_identity(i.pid)?;
+  let class=if app.bundle_id.is_empty(){&i.owner}else{&app.bundle_id};
+  Some(Self{hwnd:i.hwnd() as usize,pid:i.pid,tid:i.pid,creation,rect:[r.left,r.top,r.right,r.bottom],dpi:w::primary_dpi(),class:class.encode_utf16().collect()})
+ }
  pub fn identity_eq(&self,b:&Self)->bool{
   self.hwnd==b.hwnd&&self.pid==b.pid&&self.tid==b.tid&&self.creation==b.creation&&self.class==b.class
  }
  pub fn hwnd(&self)->w::HWND{self.hwnd as w::HWND}
- pub fn enabled(&self)->bool{unsafe{IsWindowEnabled(self.hwnd())!=0}}
+ // macOS has no disabled top-level windows; a sheet blocks its parent through the hit test instead.
+ #[cfg(target_os="macos")] pub fn enabled(&self)->bool{true}
+ #[cfg(target_os="windows")] pub fn enabled(&self)->bool{unsafe{IsWindowEnabled(self.hwnd())!=0}}
  pub fn size(&self)->(i32,i32){(self.rect[2]-self.rect[0],self.rect[3]-self.rect[1])}
 }
 pub(super) fn map_point(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),size:(i32,i32))->Option<(i32,i32)>{
@@ -49,7 +61,7 @@ pub(super) fn map_point(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),si
  Some((origin.0+((x as f64/fw as f64*sw as f64).round() as i32).clamp(0,sw-1),
        origin.1+((y as f64/fh as f64*sh as f64).round() as i32).clamp(0,sh-1)))
 }
-fn client_point(hwnd:w::HWND,screen:(i32,i32),require_inside:bool)->Option<(i32,i32)>{
+#[cfg(target_os="windows")] fn client_point(hwnd:w::HWND,screen:(i32,i32),require_inside:bool)->Option<(i32,i32)>{
  unsafe{
   let mut pt=w::POINT{x:screen.0,y:screen.1};
   if ScreenToClient_checked(hwnd,&mut pt)==false{return None}
@@ -60,7 +72,7 @@ fn client_point(hwnd:w::HWND,screen:(i32,i32),require_inside:bool)->Option<(i32,
   Some((pt.x,pt.y))
  }
 }
-#[allow(non_snake_case)] unsafe fn ScreenToClient_checked(hwnd:w::HWND,p:*mut w::POINT)->bool{w::ScreenToClient(hwnd,p)!=0}
+#[cfg(target_os="windows")] #[allow(non_snake_case)] unsafe fn ScreenToClient_checked(hwnd:w::HWND,p:*mut w::POINT)->bool{w::ScreenToClient(hwnd,p)!=0}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(crate) struct PointerPin {
  pub frame:(i32,i32),pub screen:(i32,i32),pub local:(i32,i32),
@@ -73,7 +85,8 @@ pub(super) fn screen_for(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),s
   return map_point(frame,frame_size,(cur.rect[0],cur.rect[1]),size)
  }
  // This client currently captures the primary display; any live geometry change invalidates the sampled viewport.
- let actual=unsafe{(w::GetSystemMetrics(w::SM_CXSCREEN),w::GetSystemMetrics(w::SM_CYSCREEN))};
+ #[cfg(target_os="windows")] let actual=unsafe{(w::GetSystemMetrics(w::SM_CXSCREEN),w::GetSystemMetrics(w::SM_CYSCREEN))};
+ #[cfg(target_os="macos")] let actual=w::primary_size();
  if origin!=(0,0)||actual!=size{return None}
  map_point(frame,frame_size,origin,size)
 }
@@ -84,7 +97,17 @@ pub(super) fn pin(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),size:(i3
  }
  if targeted&&initial.is_none(){return None}
  let screen=screen_for(frame,frame_size,origin,size,initial)?;
- unsafe{
+ #[cfg(target_os="macos")] {
+  // Pointer moves run at 125 Hz and need no target; only commits pay for a window lookup.
+  if !for_commit{return Some(PointerPin{frame,screen,local:screen,root:None,child:None,targeted:false})}
+  let hit=w::window_at(screen)?;if ui::is_own_window(&hit){return None}
+  let root=WindowStamp::from_info(&hit)?;
+  // A menu or sheet over the target is not in the captured window, so the model cannot have meant it.
+  if let Some(init)=initial{if !init.identity_eq(&root)||root.size()!=size||root.dpi!=init.dpi{return None}}
+  // Events cannot be posted to a background window, so a target is always reached with the real pointer.
+  Some(PointerPin{frame,screen,local:screen,child:Some(root.clone()),root:Some(root),targeted:false})
+ }
+ #[cfg(target_os="windows")] unsafe{
   if targeted{
    let init=initial?;let root=WindowStamp::sample(init.hwnd())?;
    if !init.identity_eq(&root)||root.size()!=size||root.dpi!=init.dpi{return None}
@@ -118,7 +141,7 @@ pub(super) fn pin(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),size:(i3
   }
  }
 }
-pub(super) fn pinned_release_point(pin:&PointerPin,screen:(i32,i32))->Option<(w::HWND,(i32,i32))>{
+#[cfg(target_os="windows")] pub(super) fn pinned_release_point(pin:&PointerPin,screen:(i32,i32))->Option<(w::HWND,(i32,i32))>{
  let prior=pin.child.as_ref()?;let current=WindowStamp::sample(prior.hwnd())?;
  if !prior.identity_eq(&current){return None}
  Some((prior.hwnd(),client_point(prior.hwnd(),screen,false)?))

@@ -16,13 +16,19 @@ use crate::core::safety::{
     assess_command_risk, make_review_id, AuditDecision, AuditSource, PendingReview, RiskLevel,
 };
 use crate::input::application_open::{self, App};
-use crate::input::keymap::{is_extended_vk, map_vk, send_inputs};
+use crate::input::keymap::map_vk;
+#[cfg(target_os = "windows")]
+use crate::input::keymap::{is_extended_vk, send_inputs};
+#[cfg(target_os = "macos")]
+use crate::input::macos_events;
 use crate::input::pointer_guard::{self, PointerPin, WindowStamp};
 use crate::input::protocol::{
     extract_str_list, now_ntp_ms, read_f64_any, read_i32_any, resolve_coord_scaled, ExecOutcome,
 };
 use crate::media::capture::{FenceSyncReport, FrameFence};
 use crate::media::frame_authority::{FrameAuthority, Record};
+use crate::platform::native::{self, HWND};
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
 use crate::ui;
 use serde_json::{json, Value};
@@ -30,6 +36,22 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{
+    apply_idempotent_window_state, canonical_app_alias, caption_hit,
+    ensure_browser_focused_for_tab_chord, ensure_point_window_focused,
+    find_window_by_target_or_active, focus_or_launch_target, known_app_windows, request_window_op,
+    window_class_norm, window_exe_norm, window_title_raw,
+};
+#[cfg(target_os = "macos")]
+pub use macos::snapshot_desktop_context;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::current_browser;
+#[cfg(target_os = "macos")]
+pub(super) use macos::{app_matches_stamp, window_title_norm};
 
 const LN_7: f64 = 1.945_910_149_055_313_2;
 const SPRING_NORM: f64 = 0.992_704_944_275_563_9; // 1 - 8 * exp(-7)
@@ -79,9 +101,9 @@ pub struct CommandExecutor {
     pub screen_h: i32,
     pub screen_origin_x: i32,
     pub screen_origin_y: i32,
-    /// Optional targeted Win32 window (uses coordinate `PostMessageW`)
-    pub target_hwnd: Option<win32::HWND>,
-    focused_hwnd: Option<win32::HWND>,
+    /// Optional targeted window (coordinate `PostMessageW` on Windows, raised and clicked on macOS)
+    pub target_hwnd: Option<HWND>,
+    focused_hwnd: Option<HWND>,
     /// Current cursor position in *frame* coordinates (`0..frame_w`, `0..frame_h`)
     pub cur_x: i32,
     pub cur_y: i32,
@@ -127,7 +149,7 @@ impl CommandExecutor {
         screen_origin_y: i32,
         screen_w: i32,
         screen_h: i32,
-        target_hwnd: Option<win32::HWND>,
+        target_hwnd: Option<HWND>,
         force_keyframe: Arc<AtomicBool>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Self {
@@ -168,6 +190,12 @@ impl CommandExecutor {
         }
     }
 
+    /// Whether input reaches the target window as messages, leaving the real pointer alone.
+    /// macOS has no such channel, so there a target is always driven with the real pointer.
+    fn uses_window_messages(&self) -> bool {
+        cfg!(target_os = "windows") && self.target_hwnd.is_some()
+    }
+
     pub fn is_interrupted(&self) -> bool {
         if self.cancel_flag.load(Ordering::Acquire) || (self.active_server_turn>0&&self.server_cancel_through.as_ref().is_some_and(|b|b.load(Ordering::Acquire)>=self.active_server_turn)) {
             return true;
@@ -184,7 +212,7 @@ impl CommandExecutor {
     /// coordinate injected by OpenDive within the active control window (`2.5s`).
     /// If detected, immediately releases all held buttons/keys within 8ms so OpenDive never fights the user!
     pub fn check_human_mouse_takeover(&mut self) -> Option<(i32, i32, i32, i32)> {
-        if self.dry_run || self.target_hwnd.is_some() {
+        if self.dry_run || self.uses_window_messages() {
             return None;
         }
         let (ex, ey, ts) = self.last_injected_screen_pos?;
@@ -192,13 +220,10 @@ impl CommandExecutor {
             self.last_injected_screen_pos = None;
             return None;
         }
-        let mut pt = win32::POINT::default();
-        if unsafe { win32::GetCursorPos(&mut pt) } == 0 {
-            return None;
-        }
-        let dist = ((pt.x - ex) as f64).hypot((pt.y - ey) as f64);
+        let (px, py) = native::cursor_pos()?;
+        let dist = ((px - ex) as f64).hypot((py - ey) as f64);
         if dist > 135.0 {
-            let info = (ex, ey, pt.x, pt.y);
+            let info = (ex, ey, px, py);
             self.last_injected_screen_pos = None;
             self.takeover_coords = Some(info);
             self.release_all();
@@ -296,12 +321,7 @@ impl CommandExecutor {
                     }
                     crate::core::logx::info("TARGET",&format!("visual caption verified op={op} frame={:?}",pin.frame));
                 }
-                let ok=unsafe{match op{
-                    "focus"|"activate"=>win32::SetForegroundWindow(h)!=0,
-                    "maximize"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_MAXIMIZE,0)!=0,
-                    "minimize"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_MINIMIZE,0)!=0,
-                    "restore"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_RESTORE,0)!=0,
-                    _=>false}};
+                let ok=request_window_op(h,op);
                 if !ok{return Err(PointerFault::Failed("input_rejected"))}
                 self.mark_delivery();a.invalidate_action_references();return Ok(())
             }
@@ -430,7 +450,7 @@ impl CommandExecutor {
                         .lock()
                         .map(|s| s.settings().safety_policy)
                         .unwrap_or_else(|_| "high_risk".to_string());
-                    let fg = unsafe { win32::GetForegroundWindow() };
+                    let fg = native::foreground_hwnd();
                     let fg_title = window_title_raw(fg);
                     let fg_exe = window_exe_norm(fg);
                     let fg_cls = window_class_norm(fg);
@@ -1203,6 +1223,7 @@ impl CommandExecutor {
     fn target_pin(&self,pt:(i32,i32),commit:bool)->Result<PointerPin,PointerFault>{
         if self.is_interrupted(){return Err(PointerFault::Cancelled)}
         if !self.exact_geometry_ok(){return Err(PointerFault::Failed("observation_geometry_changed"))}
+        #[cfg(target_os="macos")] if commit&&!self.dry_run&&self.target_hwnd.is_some_and(|h|!native::activate_window(h)){return Err(PointerFault::Failed("target_changed_or_unavailable"))}
         pointer_guard::pin(pt,(self.frame_w,self.frame_h),(self.screen_origin_x,self.screen_origin_y),(self.screen_w,self.screen_h),self.initial_target.as_ref(),self.target_hwnd.is_some(),self.dry_run,commit)
             .ok_or(PointerFault::Failed(if commit{"target_changed_or_unavailable"}else{"pointer_not_reached"}))
     }
@@ -1210,14 +1231,13 @@ impl CommandExecutor {
     fn actual_point_ok(&self,pin:&PointerPin)->bool{
         if(self.cur_x,self.cur_y)!=pin.frame{return false}
         if self.dry_run||pin.targeted{return true}
-        let mut pos=win32::POINT::default();unsafe{win32::GetCursorPos(&mut pos)!=0&&(pos.x-pin.screen.0).abs()<=2&&(pos.y-pin.screen.1).abs()<=2}
+        native::cursor_pos().is_some_and(|(x,y)|(x-pin.screen.0).abs()<=2&&(y-pin.screen.1).abs()<=2)
     }
     fn sync_actual_frame(&mut self){
-        if self.dry_run||self.target_hwnd.is_some(){return}
-        let mut q=win32::POINT::default();
-        if unsafe{win32::GetCursorPos(&mut q)}!=0{
-            self.cur_x=(((q.x-self.screen_origin_x) as f64/self.screen_w as f64)*self.frame_w as f64).round() as i32;
-            self.cur_y=(((q.y-self.screen_origin_y) as f64/self.screen_h as f64)*self.frame_h as f64).round() as i32;
+        if self.dry_run||self.uses_window_messages(){return}
+        if let Some((x,y))=native::cursor_pos(){
+            self.cur_x=(((x-self.screen_origin_x) as f64/self.screen_w as f64)*self.frame_w as f64).round() as i32;
+            self.cur_y=(((y-self.screen_origin_y) as f64/self.screen_h as f64)*self.frame_h as f64).round() as i32;
             self.cur_x=self.cur_x.clamp(0,self.frame_w-1);self.cur_y=self.cur_y.clamp(0,self.frame_h-1);
         }
     }
@@ -1284,7 +1304,7 @@ impl CommandExecutor {
         if self.check_human_mouse_takeover().is_some(){return Err(PointerFault::Takeover)}
         let(nx,ny)=(fx,fy);
         if nx<0||nx>=self.frame_w||ny<0||ny>=self.frame_h{return Err(PointerFault::Failed("invalid_frame_coordinate"))}
-        if self.dry_run||self.target_hwnd.is_some(){return self.do_move_instant(nx,ny)}
+        if self.dry_run||self.uses_window_messages(){return self.do_move_instant(nx,ny)}
         // Start from the actual OS cursor, not a remembered pre-idle point.
         self.sync_actual_frame();
         let(x0,y0)=(self.cur_x,self.cur_y);let(sx0,sy0)=self.frame_to_screen(x0,y0);let(sx1,sy1)=self.frame_to_screen(nx,ny);
@@ -1328,14 +1348,15 @@ impl CommandExecutor {
             #[cfg(test)] if self.hooks.cancel_after_movecount==Some(self.hooks.moves){self.cancel_flag.store(true,Ordering::SeqCst);}
             return Ok(())
         }
-        if pin.targeted{
+        #[cfg(target_os="windows")] if pin.targeted{
             let h=pin.child.as_ref().ok_or(PointerFault::Failed("target_changed_or_unavailable"))?.hwnd();
             let(lx,ly)=pin.local;let lp=(((ly&0xffff)<<16)|(lx&0xffff)) as win32::LPARAM;
             if unsafe{win32::PostMessageW(h,win32::WM_MOUSEMOVE,0,lp)}==0{return Err(PointerFault::Failed("pointer_input_rejected"))}
             self.mark_delivery();self.cur_x=fx;self.cur_y=fy;return Ok(())
         }
         let(sx,sy)=pin.screen;
-        let ok=unsafe{
+        #[cfg(target_os="macos")] let ok=macos_events::move_to((sx,sy));
+        #[cfg(target_os="windows")] let ok=unsafe{
             if win32::SetCursorPos(sx,sy)==0{false}else{
                 let vx=win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);let vy=win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
                 let vw=win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);let vh=win32::GetSystemMetrics(win32::SM_CYVIRTUALSCREEN);
@@ -1395,7 +1416,7 @@ impl CommandExecutor {
     fn do_scroll(&mut self,dx:i32,dy:i32,pin:&PointerPin)->MoveResult{
         let mut sent=0;
         if dx!=0||dy!=0{self.verify_point_visual(pin)?;}
-        for(total,flag,msg) in [(dy,win32::MOUSEEVENTF_WHEEL,0x020Au32),(dx,win32::MOUSEEVENTF_HWHEEL,0x020Eu32)]{
+        for(total,horizontal) in [(dy,false),(dx,true)]{
             let mut rem=total;let chunk=(total.abs()/6).max(120);
             while rem!=0{
                 let step=if pin.targeted{rem}else if rem.abs()>chunk{chunk*rem.signum()}else{rem};
@@ -1404,13 +1425,7 @@ impl CommandExecutor {
                 let ok=if self.dry_run{
                     #[cfg(test)]{self.hooks.trace.borrow_mut().push("scroll");if self.hooks.scroll_cancel_after_first{self.cancel_flag.store(true,Ordering::SeqCst);}}
                     true
-                }else if pin.targeted{
-                    let h=pin.child.as_ref().ok_or(PointerFault::Failed("target_changed_or_unavailable"))?.hwnd();
-                    // WM_MOUSEWHEEL/WM_MOUSEHWHEEL lParam is screen coordinates.
-                    let(sx,sy)=pin.screen;let lp=(((sy&0xffff)<<16)|(sx&0xffff)) as win32::LPARAM;
-                    let wp=(((step as i16 as u16) as usize)<<16) as win32::WPARAM;
-                    unsafe{win32::PostMessageW(h,msg,wp,lp)!=0}
-                }else{send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:0,dy:0,mouseData:step as win32::DWORD,dwFlags:flag,time:0,dwExtraInfo:0}}}])};
+                }else{self.wheel_packet(step,horizontal,pin)?};
                 drop(guard);
                 if !ok{return if sent>0{Err(PointerFault::Partial("partial_scroll"))}else{Err(PointerFault::Failed("input_rejected"))}}
                 self.mark_delivery();sent+=1;rem-=step;
@@ -1421,7 +1436,21 @@ impl CommandExecutor {
         Ok(())
     }
 
-    fn mouse_packet(&self,button:&str,down:bool,hwnd:Option<win32::HWND>,local:(i32,i32))->bool{
+    #[cfg(target_os="macos")] fn wheel_packet(&self,step:i32,horizontal:bool,pin:&PointerPin)->Result<bool,PointerFault>{
+        Ok(macos_events::scroll(step,horizontal,pin.screen))
+    }
+    #[cfg(target_os="windows")] fn wheel_packet(&self,step:i32,horizontal:bool,pin:&PointerPin)->Result<bool,PointerFault>{
+        let(flag,msg)=if horizontal{(win32::MOUSEEVENTF_HWHEEL,0x020Eu32)}else{(win32::MOUSEEVENTF_WHEEL,0x020Au32)};
+        if pin.targeted{
+            let h=pin.child.as_ref().ok_or(PointerFault::Failed("target_changed_or_unavailable"))?.hwnd();
+            // WM_MOUSEWHEEL/WM_MOUSEHWHEEL lParam is screen coordinates.
+            let(sx,sy)=pin.screen;let lp=(((sy&0xffff)<<16)|(sx&0xffff)) as win32::LPARAM;
+            let wp=(((step as i16 as u16) as usize)<<16) as win32::WPARAM;
+            return Ok(unsafe{win32::PostMessageW(h,msg,wp,lp)!=0})
+        }
+        Ok(send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:0,dy:0,mouseData:step as win32::DWORD,dwFlags:flag,time:0,dwExtraInfo:0}}}]))
+    }
+    fn mouse_packet(&self,button:&str,down:bool,hwnd:Option<HWND>,local:(i32,i32))->bool{
         if self.dry_run{
             #[cfg(test)] {
                 self.hooks.trace.borrow_mut().push(if down{"down"}else{"up"});
@@ -1431,6 +1460,9 @@ impl CommandExecutor {
             }
             return true
         }
+        // A release belongs wherever the pointer is now; the press position was verified just before.
+        #[cfg(target_os="macos")] {let _=hwnd;let at=if down{local}else{native::cursor_pos().unwrap_or(local)};macos_events::mouse_button(button,down,at)}
+        #[cfg(target_os="windows")] {
         if let Some(h)=hwnd{
             let(lx,ly)=local;let lp=(((ly&0xffff)<<16)|(lx&0xffff)) as win32::LPARAM;
             let(msg,wp)=match(button,down){("right",true)=>(win32::WM_RBUTTONDOWN,2usize),("right",false)=>(win32::WM_RBUTTONUP,0usize),("middle",true)=>(0x0207,16usize),("middle",false)=>(0x0208,0usize),(_,true)=>(win32::WM_LBUTTONDOWN,1usize),(_,false)=>(win32::WM_LBUTTONUP,0usize)};
@@ -1438,6 +1470,7 @@ impl CommandExecutor {
         }
         let flag=match(button,down){("right",true)=>win32::MOUSEEVENTF_RIGHTDOWN,("right",false)=>win32::MOUSEEVENTF_RIGHTUP,("middle",true)=>win32::MOUSEEVENTF_MIDDLEDOWN,("middle",false)=>win32::MOUSEEVENTF_MIDDLEUP,(_,true)=>win32::MOUSEEVENTF_LEFTDOWN,(_,false)=>win32::MOUSEEVENTF_LEFTUP};
         send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:0,dy:0,mouseData:0,dwFlags:flag,time:0,dwExtraInfo:0}}}])
+        }
     }
     fn begin_mouse(&mut self,button:&str,pin:&PointerPin)->MoveResult{
         if self.held_buttons.contains(button){return Err(PointerFault::Partial("button_already_owned"))}
@@ -1456,7 +1489,8 @@ impl CommandExecutor {
     fn release_mouse(&mut self,button:&str)->bool{
         if !self.held_buttons.contains(button){return true}
         let Some(pin)=self.held_button_pins.get(button).cloned()else{return false};
-        let dest=if pin.targeted&&!self.dry_run{
+        #[cfg(target_os="macos")] let dest=(None,pin.local);
+        #[cfg(target_os="windows")] let dest=if pin.targeted&&!self.dry_run{
             // Release only the exact child that owned the down, never a different window.
             let screen=pointer_guard::screen_for((self.cur_x,self.cur_y),(self.frame_w,self.frame_h),(self.screen_origin_x,self.screen_origin_y),(self.screen_w,self.screen_h),self.initial_target.as_ref()).unwrap_or(pin.screen);
             let Some(p)=pointer_guard::pinned_release_point(&pin,screen)else{return false};(Some(p.0),p.1)
@@ -1540,10 +1574,13 @@ impl CommandExecutor {
     }
     fn do_text(&mut self,text:&str)->bool{
         if text.chars().any(char::is_control)||!self.held_keys.is_empty(){return false}
-        let original=unsafe{win32::GetForegroundWindow()};
+        let original=native::foreground_hwnd();
         if !self.dry_run&&self.target_hwnd.is_none()&&(original.is_null()||ui::is_own_hwnd(original)){return false}
-        for unit in text.encode_utf16(){
-            if !self.dry_run&&self.target_hwnd.is_none()&&unsafe{win32::GetForegroundWindow()}!=original{return false}
+        // A surrogate pair has to be one event on macOS.
+        #[cfg(target_os="macos")] let units=text.chars().map(u32::from);
+        #[cfg(target_os="windows")] let units=text.encode_utf16();
+        for unit in units{
+            if !self.dry_run&&self.target_hwnd.is_none()&&native::foreground_hwnd()!=original{return false}
             if self.is_interrupted(){return false}
             if unit==0x000D{continue}
             if unit==0x000A||unit==0x0009{
@@ -1557,8 +1594,11 @@ impl CommandExecutor {
             if let Some(dst)=self.focused_hwnd.or(self.target_hwnd){
                 let Some(root)=self.initial_target.as_ref()else{return false};let Some(s)=WindowStamp::sample(dst)else{return false};
                 if s.pid!=root.pid||!s.enabled(){return false}
-                if unsafe{win32::PostMessageW(dst,win32::WM_CHAR,unit as usize,0)}==0{return false}
+                #[cfg(target_os="macos")] if !native::activate_window(dst)||!char::from_u32(unit).is_some_and(macos_events::unicode){return false}
+                #[cfg(target_os="windows")] if unsafe{win32::PostMessageW(dst,win32::WM_CHAR,unit as usize,0)}==0{return false}
             }else{
+                #[cfg(target_os="macos")] if !char::from_u32(unit).is_some_and(macos_events::unicode){return false}
+                #[cfg(target_os="windows")] {
                 let packet=|up|win32::INPUT{r#type:win32::INPUT_KEYBOARD,u:win32::INPUT_UNION{ki:win32::KEYBDINPUT{wVk:0,wScan:unit,dwFlags:win32::KEYEVENTF_UNICODE|if up{win32::KEYEVENTF_KEYUP}else{0},time:0,dwExtraInfo:0}}};
                 let pair=[packet(false),packet(true)];
                 let count=unsafe{win32::SendInput(2,pair.as_ptr(),std::mem::size_of::<win32::INPUT>() as i32)};
@@ -1566,6 +1606,7 @@ impl CommandExecutor {
                     // If only down was accepted send its necessary release, never another down.
                     if count==1{let _=send_inputs(&[packet(true)]);}
                     return false;
+                }
                 }
             }
             self.mark_delivery();drop(_g);
@@ -1620,6 +1661,16 @@ impl CommandExecutor {
             let _ = (vk, key_up);
             return true;
         }
+        #[cfg(target_os = "macos")]
+        {
+            // Keys are global here, so a release is always sent, even if the target is gone.
+            if let Some(pinned)=pin.filter(|_|!key_up) {
+                if WindowStamp::sample(pinned.hwnd()).as_ref()!=Some(pinned)||!native::activate_window(pinned.hwnd()){return false}
+            }
+            let ok=macos_events::key(vk,!key_up);if ok&&!key_up{self.mark_delivery();}ok
+        }
+        #[cfg(target_os = "windows")]
+        {
         if let Some(pinned)=pin {
             let dst=pinned.hwnd();
             let msg = if key_up {
@@ -1649,6 +1700,7 @@ impl CommandExecutor {
                 },
             },
         }]);if ok&&!key_up{self.mark_delivery();}ok
+        }
     }
 }
 
@@ -1658,6 +1710,7 @@ impl Drop for CommandExecutor {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn window_title_raw(hwnd: win32::HWND) -> String {
     if hwnd.is_null() {
         return String::new();
@@ -1675,6 +1728,7 @@ fn window_title_raw(hwnd: win32::HWND) -> String {
         .collect()
 }
 
+#[cfg(target_os = "windows")]
 fn canonical_app_alias(exe: &str, cls: &str, title_lc: &str) -> String {
     if exe == "antigravity.exe" || title_lc.contains("antigravity") {
         "antigravity".to_string()
@@ -1705,6 +1759,7 @@ fn canonical_app_alias(exe: &str, cls: &str, title_lc: &str) -> String {
     }
 }
 
+#[cfg(target_os = "windows")]
 /// Captures a lightweight (`< 0.2 ms`) ground-truth Win32 desktop & foreground window snapshot
 /// in `[0..1000]` normalized coordinates for live full-duplex grounding AND offline E2E regression alignment.
 pub fn snapshot_desktop_context(
@@ -1835,6 +1890,7 @@ pub fn snapshot_desktop_context(
     }
 }
 
+#[cfg(target_os = "windows")]
 pub(super) fn window_title_norm(hwnd: win32::HWND) -> String {
     if hwnd.is_null() {
         return String::new();
@@ -1849,6 +1905,7 @@ pub(super) fn window_title_norm(hwnd: win32::HWND) -> String {
         .to_lowercase()
 }
 
+#[cfg(target_os = "windows")]
 fn window_class_norm(hwnd: win32::HWND) -> String {
     if hwnd.is_null() {
         return String::new();
@@ -1861,6 +1918,7 @@ fn window_class_norm(hwnd: win32::HWND) -> String {
     String::from_utf16_lossy(&buf[..len as usize]).to_lowercase()
 }
 
+#[cfg(target_os = "windows")]
 pub(super) fn window_exe_full_path(hwnd: win32::HWND) -> String {
     if hwnd.is_null() {
         return String::new();
@@ -1886,9 +1944,11 @@ pub(super) fn window_exe_full_path(hwnd: win32::HWND) -> String {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn codex_identity(exe:&str,family:&str)->bool {
     exe.eq_ignore_ascii_case("chatgpt.exe") && family.eq_ignore_ascii_case("OpenAI.Codex_2p2nqsd0c76g0")
 }
+#[cfg(target_os = "windows")]
 fn packaged_codex(h:win32::HWND,exe:&str)->bool {
     if !exe.eq_ignore_ascii_case("chatgpt.exe"){return false}
     #[link(name="kernel32")] extern "system" {
@@ -1908,6 +1968,7 @@ fn packaged_codex(h:win32::HWND,exe:&str)->bool {
         status==0 && pid==current && codex_identity(exe,&String::from_utf16_lossy(&buf[..buf.iter().position(|&v|v==0).unwrap_or(buf.len())]))
     }
 }
+#[cfg(target_os = "windows")]
 #[test]
 fn codex_identity_requires_verified_package_and_gui(){
     assert!(codex_identity("ChatGPT.exe","OpenAI.Codex_2p2nqsd0c76g0"));
@@ -1915,6 +1976,7 @@ fn codex_identity_requires_verified_package_and_gui(){
     assert!(!codex_identity("chatgpt.exe","OpenAI.ChatGPT_2p2nqsd0c76g0"));
     assert!(!codex_identity("helper.exe","OpenAI.Codex_2p2nqsd0c76g0"));
 }
+#[cfg(target_os = "windows")]
 #[test]
 #[ignore="requires running packaged Codex desktop"]
 fn live_codex_read_only(){
@@ -1931,6 +1993,7 @@ fn live_codex_read_only(){
         }
     }
 }
+#[cfg(target_os = "windows")]
 pub(super) fn app_matches_stamp(app:App,s:&WindowStamp)->bool{
     let h=s.hwnd();
     let p=window_exe_full_path(h);
@@ -1939,6 +2002,7 @@ pub(super) fn app_matches_stamp(app:App,s:&WindowStamp)->bool{
     }
     application_open::exact_path(app,std::path::Path::new(&p)).is_some_and(|q|app.top_window(h,q.file_name().and_then(|n|n.to_str()).unwrap_or("")))
 }
+#[cfg(target_os = "windows")]
 fn known_app_windows(app:App)->Result<Vec<WindowStamp>,PointerFault>{
     struct Ctx{app:App,matches:Vec<WindowStamp>,ambiguous:bool}
     unsafe extern "system" fn cb(h:win32::HWND,p:win32::LPARAM)->win32::BOOL{
@@ -1954,6 +2018,7 @@ fn known_app_windows(app:App)->Result<Vec<WindowStamp>,PointerFault>{
     if c.ambiguous{return Err(PointerFault::Failed("application_target_ambiguous"))}
     c.matches.sort_by_key(|s|s.hwnd);Ok(c.matches)
 }
+#[cfg(target_os = "windows")]
 fn window_exe_norm(hwnd: win32::HWND) -> String {
     let full = window_exe_full_path(hwnd);
     if full.is_empty() {
@@ -1965,6 +2030,7 @@ fn window_exe_norm(hwnd: win32::HWND) -> String {
         .to_lowercase()
 }
 
+#[cfg(target_os = "windows")]
 fn restore_iconic_window_uipi_safe(hwnd: win32::HWND) {
     unsafe {
         if win32::IsIconic(hwnd) != 0 {
@@ -1978,6 +2044,7 @@ fn restore_iconic_window_uipi_safe(hwnd: win32::HWND) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn force_foreground_hwnd(hwnd: win32::HWND) -> bool {
     if hwnd.is_null() || ui::is_own_hwnd(hwnd) {
         return false;
@@ -2050,6 +2117,7 @@ fn force_foreground_hwnd(hwnd: win32::HWND) -> bool {
     }
 }
 
+#[cfg(target_os = "windows")]
 struct WindowMatchSpec {
     titles: Vec<&'static str>,
     classes: Vec<&'static str>,
@@ -2057,6 +2125,7 @@ struct WindowMatchSpec {
     launch: Option<&'static str>,
 }
 
+#[cfg(target_os = "windows")]
 fn find_matching_top_window(
     titles: &[&str],
     classes: &[&str],
@@ -2156,6 +2225,7 @@ fn is_active_window_alias(raw_target: &str) -> bool {
     )
 }
 
+#[cfg(target_os = "windows")]
 fn resolve_target_spec(raw_target: &str) -> WindowMatchSpec {
     let t = raw_target.trim().to_lowercase();
     if t.contains("antigravity") || t.contains("反重力") {
@@ -2267,6 +2337,7 @@ fn resolve_target_spec(raw_target: &str) -> WindowMatchSpec {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn find_window_by_target_or_active(
     raw_target: &str,
     pt_hint: Option<(i32, i32)>,
@@ -2310,6 +2381,7 @@ fn find_window_by_target_or_active(
     ui::last_external_foreground_hwnd()
 }
 
+#[cfg(target_os = "windows")]
 /// Idempotent window state controller (`maximize` / `minimize` / `restore`):
 /// - `maximize`: NEVER un-maximizes an already-maximized (`IsZoomed != 0`) window!
 /// - `minimize`: minimizes cleanly (with `WM_SYSCOMMAND` fallback).
@@ -2370,6 +2442,7 @@ fn apply_idempotent_window_state(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn wake_hidden_tray_app(titles: &[&str], exes: &[&str]) -> bool {
     if exes.is_empty() {
         return false;
@@ -2449,6 +2522,7 @@ fn wake_hidden_tray_app(titles: &[&str], exes: &[&str]) -> bool {
     false
 }
 
+#[cfg(target_os = "windows")]
 fn focus_or_launch_target(raw_target: &str) -> bool {
     let t = raw_target.trim().to_lowercase();
     if t.is_empty() {
@@ -2504,6 +2578,7 @@ fn focus_or_launch_target(raw_target: &str) -> bool {
     false
 }
 
+#[cfg(target_os = "windows")]
 fn ensure_browser_focused_for_tab_chord(keys: &[String]) {
     if keys.len() < 2 {
         return;
@@ -2559,6 +2634,7 @@ fn ensure_browser_focused_for_tab_chord(keys: &[String]) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn ensure_point_window_focused(sx: i32, sy: i32) {
     unsafe {
         let child = win32::WindowFromPoint(win32::POINT { x: sx, y: sy });
@@ -2846,6 +2922,7 @@ mod tests {
 
 }
 
+#[cfg(target_os="windows")]
 pub(crate) fn current_browser()->Option<WindowStamp>{
     let w=WindowStamp::sample(unsafe{win32::GetForegroundWindow()})?;
     (app_matches_stamp(App::Chrome,&w)||app_matches_stamp(App::Edge,&w)).then_some(w)
@@ -2854,6 +2931,16 @@ pub(crate) fn current_browser()->Option<WindowStamp>{
 fn caption_matches(op:&str,hit:usize,zoomed:bool)->bool{
     matches!((op,hit,zoomed),("minimize",8,_)|("maximize",9,false)|("restore",9,true))
 }
+#[cfg(target_os="windows")]
+fn request_window_op(h:HWND,op:&str)->bool{
+    unsafe{match op{
+        "focus"|"activate"=>win32::SetForegroundWindow(h)!=0,
+        "maximize"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_MAXIMIZE,0)!=0,
+        "minimize"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_MINIMIZE,0)!=0,
+        "restore"=>win32::PostMessageW(h,win32::WM_SYSCOMMAND,win32::SC_RESTORE,0)!=0,
+        _=>false}}
+}
+#[cfg(target_os="windows")]
 fn caption_hit(h:win32::HWND,point:(i32,i32),op:&str)->bool{
     #[link(name="user32")] extern "system" {
         fn SendMessageTimeoutW(h:win32::HWND,msg:u32,w:usize,l:isize,flags:u32,ms:u32,out:*mut usize)->isize;

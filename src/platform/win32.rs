@@ -1032,6 +1032,28 @@ pub fn enable_dpi_awareness() {
     }
 }
 
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    (unsafe { GetCursorPos(&mut pt) } != 0).then_some((pt.x, pt.y))
+}
+
+pub fn foreground_hwnd() -> HWND {
+    unsafe { GetForegroundWindow() }
+}
+
+/// Exact title match, with the window rectangle in screen pixels.
+pub fn find_window_by_title(title: &str) -> Option<(HWND, RECT)> {
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide(title).as_ptr());
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        Some((hwnd, rc))
+    }
+}
+
 pub fn is_escape_pressed() -> bool {
     unsafe { (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0 }
 }

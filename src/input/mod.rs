@@ -1,6 +1,8 @@
 pub(crate) mod search_field;
 pub mod executor;
 pub mod keymap;
+#[cfg(target_os = "macos")]
+pub mod macos_events;
 pub mod protocol;
 pub(crate) mod pointer_guard;
 mod application_open;

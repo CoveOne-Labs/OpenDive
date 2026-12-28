@@ -57,9 +57,9 @@ pub fn codex_auth_path() -> Result<PathBuf, String> {
             return Ok(p);
         }
     }
-    let profile = std::env::var("USERPROFILE")
-        .map_err(|_| "USERPROFILE environment variable not set".to_string())?;
-    Ok(PathBuf::from(profile).join(".codex").join("auth.json"))
+    let profile = crate::platform::home_dir()
+        .ok_or_else(|| format!("{} environment variable not set", crate::platform::HOME_VAR))?;
+    Ok(profile.join(".codex").join("auth.json"))
 }
 
 pub fn load_codex_auth() -> Result<CodexAuth, String> {

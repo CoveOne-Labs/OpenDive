@@ -1,23 +1,40 @@
-//! Safe Rust wrapper around the official SkydiveRTC.dll WebRTC engine.
+//! Safe Rust wrapper around the official SkydiveRTC.dll WebRTC engine (Windows) and the in-process Rust peer.
 
+#[cfg(target_os = "windows")]
 use crate::core::logx;
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+#[cfg(target_os = "windows")]
 use libloading::{Library, Symbol};
+#[cfg(target_os = "windows")]
 use std::ffi::{c_char, c_void, CStr, CString};
+#[cfg(target_os = "windows")]
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(target_os = "windows")]
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+#[cfg(target_os = "windows")]
+use std::sync::Mutex;
 use tokio::sync::mpsc;
 
+#[cfg(target_os = "windows")]
 type Cb1 = unsafe extern "C" fn(*mut c_void, bool);
+#[cfg(target_os = "windows")]
 type Cb2 = unsafe extern "C" fn(*mut c_void);
+#[cfg(target_os = "windows")]
 type Cb3 = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+#[cfg(target_os = "windows")]
 type Cb4 = unsafe extern "C" fn(*mut c_void);
+#[cfg(target_os = "windows")]
 type Cb5 = unsafe extern "C" fn(*mut c_void, bool);
+#[cfg(target_os = "windows")]
 type StatCb = unsafe extern "C" fn(*mut c_void, *const u8);
 
+#[cfg(target_os = "windows")]
 type FnGenCert = unsafe extern "C" fn(*mut u8, usize, *mut u8, usize) -> bool;
+#[cfg(target_os = "windows")]
 type FnCreateV5 = unsafe extern "C" fn(
     i32,
     *const c_char,
@@ -31,22 +48,33 @@ type FnCreateV5 = unsafe extern "C" fn(
     *const c_char,
     *const c_char,
 ) -> *mut c_void;
+#[cfg(target_os = "windows")]
 type FnOffer = unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> i32;
+#[cfg(target_os = "windows")]
 type FnAnswer = unsafe extern "C" fn(*mut c_void, *const c_char) -> bool;
+#[cfg(target_os = "windows")]
 type FnConfigureVideo = unsafe extern "C" fn(*mut c_void, i32, i32) -> bool;
+#[cfg(target_os = "windows")]
 type FnVideo =
     unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize, i32, i32, bool);
+#[cfg(target_os = "windows")]
 type FnSendV2 = unsafe extern "C" fn(*mut c_void, *const u8, usize, bool) -> bool;
+#[cfg(target_os = "windows")]
 type FnTakeKeyframe = unsafe extern "C" fn(*mut c_void) -> bool;
+#[cfg(target_os = "windows")]
 type FnAudioReady = unsafe extern "C" fn(*mut c_void) -> bool;
+#[cfg(target_os = "windows")]
 type FnAudioV2 = unsafe extern "C" fn(*mut c_void, *const i16, usize) -> bool;
+#[cfg(target_os = "windows")]
 type FnStatisticsV4 = unsafe extern "C" fn(*mut c_void, StatCb, *mut c_void);
+#[cfg(target_os = "windows")]
 type FnDestroy = unsafe extern "C" fn(*mut c_void);
 
 pub use opendive_rust_media_transport::compat_rtc::{RtcStats,RtcShared,RtcEvent,RustRtcConfig,TurnLease};
 use opendive_rust_media_transport::compat_rtc::CompatRtcPeer;
 use std::time::Instant;
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_cb1(ctx: *mut c_void, flag: bool) {
     if ctx.is_null() {
         return;
@@ -59,8 +87,10 @@ unsafe extern "C" fn on_cb1(ctx: *mut c_void, flag: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_cb2(_ctx: *mut c_void) {}
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_cb3(ctx: *mut c_void, ptr: *const u8, len: usize) {
     if ctx.is_null() {
         return;
@@ -76,8 +106,10 @@ unsafe extern "C" fn on_cb3(ctx: *mut c_void, ptr: *const u8, len: usize) {
     shared.emit(RtcEvent::DataMessage(text));
 }
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_cb4(_ctx: *mut c_void) {}
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_cb5(ctx: *mut c_void, connected: bool) {
     if ctx.is_null() {
         return;
@@ -86,6 +118,7 @@ unsafe extern "C" fn on_cb5(ctx: *mut c_void, connected: bool) {
     shared.pc_connected.store(connected, Ordering::SeqCst);
 }
 
+#[cfg(target_os = "windows")]
 unsafe extern "C" fn on_stats(ctx: *mut c_void, ptr: *const u8) {
     if ctx.is_null() || ptr.is_null() {
         return;
@@ -108,6 +141,7 @@ unsafe extern "C" fn on_stats(ctx: *mut c_void, ptr: *const u8) {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn discover_skydive_rtc_dir() -> Result<PathBuf, String> {
     // 1. Explicit env var
     if let Ok(d) = std::env::var("SKYDIVE_RTC_DIR") {
@@ -186,6 +220,7 @@ pub fn discover_skydive_rtc_dir() -> Result<PathBuf, String> {
     )
 }
 
+#[cfg(target_os = "windows")]
 pub struct DllRtcPeer {
     _lib: Library,
     handle: *mut c_void,
@@ -204,9 +239,12 @@ pub struct DllRtcPeer {
     call_lock: Mutex<()>,
 }
 
+#[cfg(target_os = "windows")]
 unsafe impl Send for DllRtcPeer {}
+#[cfg(target_os = "windows")]
 unsafe impl Sync for DllRtcPeer {}
 
+#[cfg(target_os = "windows")]
 impl DllRtcPeer {
     pub fn new() -> Result<(Self, mpsc::UnboundedReceiver<RtcEvent>), String> {
         let dir = discover_skydive_rtc_dir()?;
@@ -379,6 +417,7 @@ impl DllRtcPeer {
     }
 }
 
+#[cfg(target_os = "windows")]
 impl Drop for DllRtcPeer {
     fn drop(&mut self) {
         self.shared.close_notifications();
@@ -398,41 +437,51 @@ impl Drop for DllRtcPeer {
     }
 }
 
-pub enum RtcPeer { Dll(DllRtcPeer), Rust(CompatRtcPeer) }
+pub enum RtcPeer { #[cfg(target_os = "windows")] Dll(DllRtcPeer), Rust(CompatRtcPeer) }
 impl RtcPeer{
+    #[cfg(target_os = "windows")]
     pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{DllRtcPeer::new().map(|(p,r)|(Self::Dll(p),r))}
+    /// SkydiveRTC.dll has no macOS build, so the in-process peer also serves the official backend (direct ICE, no relay lease).
+    #[cfg(target_os = "macos")]
+    pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{CompatRtcPeer::new(RustRtcConfig{turn:None}).map(|(p,r)|(Self::Rust(p),r))}
+    #[cfg(target_os = "windows")]
     pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
         let dll=std::env::current_exe().map_err(|_|"Cannot resolve executable directory".to_owned())?.parent().ok_or_else(||"Missing executable directory".to_owned())?.join("libopus-0-c2bd8d81f45bd5e3c5a21a9271c4ffdb.dll");
-        CompatRtcPeer::new(RustRtcConfig{turn:lease,opus_dll:dll,opus_sha256:"c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871".to_owned()}).map(|(p,r)|(Self::Rust(p),r))
+        CompatRtcPeer::new(RustRtcConfig{turn:Some(lease),opus_dll:dll,opus_sha256:"c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871".to_owned()}).map(|(p,r)|(Self::Rust(p),r))
     }
+    #[cfg(target_os = "macos")]
+    pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{CompatRtcPeer::new(RustRtcConfig{turn:Some(lease)}).map(|(p,r)|(Self::Rust(p),r))}
     pub fn is_rust(&self)->bool{matches!(self,Self::Rust(_))}
-    pub fn close_for_retry(&self)->bool{match self{Self::Rust(p)=>p.close_for_retry(),Self::Dll(_)=>false}}
-    pub fn shared(&self)->&Arc<RtcShared>{match self{Self::Dll(p)=>p.shared(),Self::Rust(p)=>p.shared()}}
-    pub fn offer_sdp(&self)->Result<String,String>{match self{Self::Dll(p)=>p.offer_sdp(),Self::Rust(p)=>p.offer_sdp()}}
-    pub fn set_answer_sdp(&self,s:&str)->Result<(),String>{match self{Self::Dll(p)=>p.set_answer_sdp(s),Self::Rust(p)=>p.set_answer_sdp(s)}}
-    pub fn configure_video(&self,w:i32,h:i32)->bool{match self{Self::Dll(p)=>p.configure_video(w,h),Self::Rust(p)=>p.configure_video(w,h)}}
-    pub fn push_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool){match self{Self::Dll(p)=>p.push_video(hdr,body,w,h,key),Self::Rust(p)=>{let _=p.push_video_checked(hdr,body,w,h,key,Instant::now());}}}
-    pub fn push_video_checked(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->bool{match self{Self::Dll(p)=>{p.push_video(hdr,body,w,h,key);true},Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).is_ok()}}
-    pub fn submit_native_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoPending>{match self{Self::Dll(_)=>None,Self::Rust(p)=>p.submit_video(hdr,body,w,h,key,at).ok()}}
-    pub fn native_inspect_timing_bounds(&self)->Option<(std::time::Duration,std::time::Duration,std::time::Duration)>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.inspect_timing_bounds())}}
-    pub fn native_video_rate_percent(&self)->u64{match self{Self::Dll(_)=>100,Self::Rust(p)=>p.video_rate_percent()}}
-    pub fn set_native_video_codec_rate(&self,bps:u64){if let Self::Rust(p)=self{p.set_video_codec_rate(bps);}}
-    pub fn video_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::VideoTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.video_transport_stats())}}
-    pub fn push_video_receipt(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoReceipt>{match self{Self::Dll(_)=>None,Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).ok()}}
-    pub fn take_keyframe_request(&self)->bool{match self{Self::Dll(p)=>p.take_keyframe_request(),Self::Rust(p)=>p.take_keyframe_request()}}
-    pub fn audio_ready(&self)->bool{match self{Self::Dll(p)=>p.audio_ready(),Self::Rust(p)=>p.audio_ready()}}
-    pub fn push_audio_pcm16_48k_mono(&self,s:&[i16])->bool{match self{Self::Dll(p)=>p.push_audio_pcm16_48k_mono(s),Self::Rust(p)=>p.push_audio_pcm16_48k_mono(s)}}
-    pub fn send_json(&self,s:&str)->bool{match self{Self::Dll(p)=>p.send_json(s),Self::Rust(p)=>p.send_json(s)}}
-    pub fn request_stats(&self){match self{Self::Dll(p)=>p.request_stats(),Self::Rust(p)=>p.request_stats()}}
-    pub fn stats(&self)->RtcStats{match self{Self::Dll(p)=>p.stats(),Self::Rust(p)=>p.stats()}}
-    pub fn control_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::ControlTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.control_transport_stats())}}
-    pub fn audio_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::AudioTransportStats>{match self{Self::Dll(_)=>None,Self::Rust(p)=>Some(p.audio_transport_stats())}}
+    pub fn close_for_retry(&self)->bool{match self{Self::Rust(p)=>p.close_for_retry(),#[cfg(target_os = "windows")] Self::Dll(_)=>false}}
+    pub fn shared(&self)->&Arc<RtcShared>{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.shared(),Self::Rust(p)=>p.shared()}}
+    pub fn offer_sdp(&self)->Result<String,String>{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.offer_sdp(),Self::Rust(p)=>p.offer_sdp()}}
+    pub fn set_answer_sdp(&self,s:&str)->Result<(),String>{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.set_answer_sdp(s),Self::Rust(p)=>p.set_answer_sdp(s)}}
+    pub fn configure_video(&self,w:i32,h:i32)->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.configure_video(w,h),Self::Rust(p)=>p.configure_video(w,h)}}
+    #[cfg(target_os = "windows")]
+    pub fn push_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool){match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.push_video(hdr,body,w,h,key),Self::Rust(p)=>{let _=p.push_video_checked(hdr,body,w,h,key,Instant::now());}}}
+    pub fn push_video_checked(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>{p.push_video(hdr,body,w,h,key);true},Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).is_ok()}}
+    pub fn submit_native_video(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoPending>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>p.submit_video(hdr,body,w,h,key,at).ok()}}
+    pub fn native_inspect_timing_bounds(&self)->Option<(std::time::Duration,std::time::Duration,std::time::Duration)>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>Some(p.inspect_timing_bounds())}}
+    pub fn native_video_rate_percent(&self)->u64{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>100,Self::Rust(p)=>p.video_rate_percent()}}
+    pub fn set_native_video_codec_rate(&self,bps:u64){match self{#[cfg(target_os = "windows")] Self::Dll(_)=>{},Self::Rust(p)=>p.set_video_codec_rate(bps)}}
+    pub fn video_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::VideoTransportStats>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>Some(p.video_transport_stats())}}
+    pub fn push_video_receipt(&self,hdr:&[u8],body:&[u8],w:i32,h:i32,key:bool,at:Instant)->Option<opendive_rust_media_transport::compat_rtc::VideoReceipt>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>p.push_video_checked(hdr,body,w,h,key,at).ok()}}
+    pub fn take_keyframe_request(&self)->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.take_keyframe_request(),Self::Rust(p)=>p.take_keyframe_request()}}
+    pub fn audio_ready(&self)->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.audio_ready(),Self::Rust(p)=>p.audio_ready()}}
+    pub fn push_audio_pcm16_48k_mono(&self,s:&[i16])->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.push_audio_pcm16_48k_mono(s),Self::Rust(p)=>p.push_audio_pcm16_48k_mono(s)}}
+    pub fn send_json(&self,s:&str)->bool{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.send_json(s),Self::Rust(p)=>p.send_json(s)}}
+    pub fn request_stats(&self){match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.request_stats(),Self::Rust(p)=>p.request_stats()}}
+    pub fn stats(&self)->RtcStats{match self{#[cfg(target_os = "windows")] Self::Dll(p)=>p.stats(),Self::Rust(p)=>p.stats()}}
+    pub fn control_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::ControlTransportStats>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>Some(p.control_transport_stats())}}
+    pub fn audio_transport_stats(&self)->Option<opendive_rust_media_transport::compat_rtc::AudioTransportStats>{match self{#[cfg(target_os = "windows")] Self::Dll(_)=>None,Self::Rust(p)=>Some(p.audio_transport_stats())}}
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn is_valid_audio_sample_count(num_samples: usize) -> bool {
     (960..=9600).contains(&num_samples) && num_samples.is_multiple_of(960)
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn load_sym<'a, T>(lib: &'a Library, name: &[u8]) -> Result<Symbol<'a, T>, String> {
     lib.get::<T>(name).map_err(|e| {
         format!(

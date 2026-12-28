@@ -2,24 +2,48 @@
 
 use crate::core::logx;
 use crate::media::frame_authority::{FrameAuthority,CaptureView};
-use crate::media::source_roi::{Region,RoiAuthority,Request};
+use crate::media::source_roi::{RoiAuthority,Request};
+#[cfg(target_os = "windows")]
+use crate::media::source_roi::Region;
 use crate::core::recorder::SessionRecorder;
 use crate::input::now_ntp_ms;
 use crate::net::rtc::RtcPeer;
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+use crate::platform::native::HWND;
+#[cfg(target_os = "windows")]
 use std::collections::VecDeque;
+#[cfg(target_os = "windows")]
 use std::io::{Read, Write};
+#[cfg(target_os = "windows")]
 use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+#[cfg(target_os = "windows")]
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use crate::media::h264_macos::Encoder;
+#[cfg(target_os = "macos")]
+pub use macos::primary_monitor_geometry;
+#[cfg(target_os = "macos")]
+use macos::Capturer;
+#[cfg(target_os = "windows")]
+use opendive_mf_h264_review::Encoder;
+
+#[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg(target_os = "windows")]
 pub fn find_ffmpeg() -> Result<String, String> {
     if let Ok(p) = std::env::var("FFMPEG_PATH") {
         if Path::new(&p).exists() {
@@ -48,6 +72,36 @@ pub fn find_ffmpeg() -> Result<String, String> {
     Err("ffmpeg.exe not found. Set FFMPEG_PATH, place ffmpeg.exe next to the binary, or add ffmpeg to PATH.".to_string())
 }
 
+fn draw_cursor_arrow(buf: &mut [u8], stride: usize, w: i32, h: i32, cx: i32, cy: i32) {
+    // Non-occluding top-left-tip pointer arrow in `(cx+1..cx+10, cy+1..cy+10)`:
+    // Leaves the exact target pixel `(cx, cy)` and its surrounding `[-3..0]` neighborhood
+    // 100% untouched so small UI glyphs (`—`, `□`, `×`, checkboxes) are never covered!
+    for dy in 1..=10 {
+        let yy = cy + dy;
+        if yy < 0 || yy >= h {
+            continue;
+        }
+        let row_span = (11 - dy).min(dy + 2);
+        for dx in 1..=row_span {
+            let xx = cx + dx;
+            if xx < 0 || xx >= w {
+                continue;
+            }
+            let is_border = dx == 1 || dy == 1 || dx == row_span || dy == 10;
+            let off = yy as usize * stride + xx as usize * 3;
+            if is_border {
+                buf[off] = 20;
+                buf[off + 1] = 20;
+                buf[off + 2] = 20;
+            } else {
+                buf[off] = 40;
+                buf[off + 1] = 235;
+                buf[off + 2] = 255;
+            }
+        }
+    }
+}
+
 pub struct ScreenGeometry {
     pub origin_x: i32,
     pub origin_y: i32,
@@ -55,6 +109,7 @@ pub struct ScreenGeometry {
     pub height: i32,
 }
 
+#[cfg(target_os = "windows")]
 pub fn primary_monitor_geometry() -> ScreenGeometry {
     unsafe {
         let w = win32::GetSystemMetrics(win32::SM_CXSCREEN).max(1);
@@ -68,6 +123,7 @@ pub fn primary_monitor_geometry() -> ScreenGeometry {
     }
 }
 
+#[cfg(target_os = "windows")]
 struct Capturer {
     src_origin_x: i32,
     src_origin_y: i32,
@@ -75,7 +131,7 @@ struct Capturer {
     src_h: i32,
     dst_w: i32,
     dst_h: i32,
-    target_hwnd: Option<win32::HWND>,
+    target_hwnd: Option<HWND>,
     hdc_target: win32::HDC,
     hdc_src_mem: win32::HDC,
     hbmp_src: win32::HBITMAP,
@@ -88,6 +144,7 @@ struct Capturer {
     buf: Vec<u8>,
 }
 
+#[cfg(target_os = "windows")]
 impl Capturer {
     fn new(
         src_origin_x: i32,
@@ -96,7 +153,7 @@ impl Capturer {
         src_h: i32,
         dst_w: i32,
         dst_h: i32,
-        target_hwnd: Option<win32::HWND>,
+        target_hwnd: Option<HWND>,
     ) -> Result<Self, String> {
         unsafe {
             let hdc_target = win32::GetDC(target_hwnd.unwrap_or(std::ptr::null_mut()));
@@ -280,33 +337,7 @@ impl Capturer {
                 }
             };
             if cx >= 0 && cx < self.dst_w && cy >= 0 && cy < self.dst_h {
-                // Non-occluding top-left-tip pointer arrow in `(cx+1..cx+10, cy+1..cy+10)`:
-                // Leaves the exact target pixel `(cx, cy)` and its surrounding `[-3..0]` neighborhood
-                // 100% untouched so small UI glyphs (`—`, `□`, `×`, checkboxes) are never covered!
-                for dy in 1..=10 {
-                    let yy = cy + dy;
-                    if yy < 0 || yy >= self.dst_h {
-                        continue;
-                    }
-                    let row_span = (11 - dy).min(dy + 2);
-                    for dx in 1..=row_span {
-                        let xx = cx + dx;
-                        if xx < 0 || xx >= self.dst_w {
-                            continue;
-                        }
-                        let is_border = dx == 1 || dy == 1 || dx == row_span || dy == 10;
-                        let off = yy as usize * self.stride + xx as usize * 3;
-                        if is_border {
-                            self.buf[off] = 20;
-                            self.buf[off + 1] = 20;
-                            self.buf[off + 2] = 20;
-                        } else {
-                            self.buf[off] = 40;
-                            self.buf[off + 1] = 235;
-                            self.buf[off + 2] = 255;
-                        }
-                    }
-                }
+                draw_cursor_arrow(&mut self.buf, self.stride, self.dst_w, self.dst_h, cx, cy);
             }
             let cap_cursor = if cx >= 0 && cx < self.dst_w && cy >= 0 && cy < self.dst_h {
                 Some((cx, cy))
@@ -318,6 +349,7 @@ impl Capturer {
     }
 }
 
+#[cfg(target_os = "windows")]
 impl Drop for Capturer {
     fn drop(&mut self) {
         unsafe {
@@ -940,6 +972,7 @@ impl FrameFence {
     }
 }
 
+#[cfg(target_os = "windows")]
 struct PendingFrameMeta {
     seq: u64,
     cap_ntp_ms: i64,
@@ -950,6 +983,7 @@ struct PendingFrameMeta {
     cursor_xy: Option<(i32, i32)>,
 }
 
+#[cfg(target_os = "windows")]
 fn peek_pipe_avail(handle: win32::HANDLE) -> u32 {
     let mut avail: win32::DWORD = 0;
     let ok = unsafe {
@@ -995,15 +1029,19 @@ impl CapturePipeline {
         src_origin_y: i32,
         src_w: i32,
         src_h: i32,
-        target_hwnd: Option<win32::HWND>,
+        target_hwnd: Option<HWND>,
         cursor_xy: Option<(Arc<AtomicI32>, Arc<AtomicI32>)>,
         force_keyframe: Arc<AtomicBool>,
         recorder: Option<Arc<SessionRecorder>>,
         authority:Option<Arc<FrameAuthority>>,
         roi:Option<Arc<RoiAuthority>>,
     ) -> Result<Self, String> {
-        // The tested Rust/relay backend uses in-process Media Foundation. All original legacy FFmpeg stays unchanged.
+        // The tested Rust/relay backend uses the in-process system encoder (Media Foundation or VideoToolbox). All original legacy FFmpeg stays unchanged.
         if rtc.is_rust(){return Self::start_mf(rtc,width,height,fps,src_origin_x,src_origin_y,src_w,src_h,target_hwnd,cursor_xy,force_keyframe,recorder,authority,roi);}
+        #[cfg(target_os = "macos")]
+        return Err("the ffmpeg video backend is Windows only".to_string());
+        #[cfg(target_os = "windows")]
+        {
         let ffmpeg = find_ffmpeg()?;
         logx::info(
             "VIDEO",
@@ -1341,13 +1379,14 @@ impl CapturePipeline {
             width,
             height,
         })
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn start_mf(
         rtc: Arc<RtcPeer>, width:i32,height:i32,fps:u32,
         src_origin_x:i32,src_origin_y:i32,src_w:i32,src_h:i32,
-        target_hwnd:Option<win32::HWND>,
+        target_hwnd:Option<HWND>,
         cursor_xy:Option<(Arc<AtomicI32>,Arc<AtomicI32>)>,
         force_keyframe:Arc<AtomicBool>,recorder:Option<Arc<SessionRecorder>>,
         authority:Option<Arc<FrameAuthority>>,
@@ -1366,14 +1405,14 @@ impl CapturePipeline {
         let hwnd_addr=target_hwnd.map(|h|h as usize);
         let (init_send,init_recv)=std::sync::mpsc::sync_channel::<Result<(),String>>(1);
         let t_cap=thread::spawn(move||{
-            // COM, MFT and GDI stay on their owning thread. No executable is launched.
-            let base_bps=opendive_mf_h264_review::Encoder::default_bitrate(width as usize,height as usize,fps) as u64;
+            // The native encoder and capturer stay on their owning thread. No executable is launched.
+            let base_bps=Encoder::default_bitrate(width as usize,height as usize,fps) as u64;
             let mut codec_bps=base_bps;rtc.set_native_video_codec_rate(codec_bps);
-            let mut enc=match opendive_mf_h264_review::Encoder::new_with_bitrate(width as usize,height as usize,fps,codec_bps as u32){
+            let mut enc=match Encoder::new_with_bitrate(width as usize,height as usize,fps,codec_bps as u32){
                 Ok(v)=>v,Err(e)=>{let _=init_send.send(Err(format!("mf_encoder_init:{e}")));return;}
             };
-            let mut capturer=match Capturer::new(src_origin_x,src_origin_y,src_w,src_h,width,height,hwnd_addr.map(|h|h as win32::HWND)){
-                Ok(v)=>v,Err(_)=>{let _=init_send.send(Err("mf_capturer_init".into()));return;}
+            let mut capturer=match Capturer::new(src_origin_x,src_origin_y,src_w,src_h,width,height,hwnd_addr.map(|h|h as HWND)){
+                Ok(v)=>v,Err(e)=>{let _=init_send.send(Err(format!("mf_capturer_init:{e}")));return;}
             };
             if init_send.send(Ok(())).is_err(){return;}
             let period=Duration::from_secs_f64(1.0/fps.max(1) as f64);
@@ -1416,7 +1455,7 @@ impl CapturePipeline {
                 let requested=(base_bps.saturating_mul(rtc.native_video_rate_percent())/100).max(250_000).min(base_bps);
                 if pending.is_none()&&requested!=codec_bps&&last_reconfig.elapsed()>=Duration::from_secs(2){
                     last_reconfig=Instant::now();
-                    if let Ok(e)=opendive_mf_h264_review::Encoder::new_with_bitrate(width as usize,height as usize,fps,requested as u32){
+                    if let Ok(e)=Encoder::new_with_bitrate(width as usize,height as usize,fps,requested as u32){
                       enc=e;codec_bps=requested;rtc.set_native_video_codec_rate(codec_bps);recover=true;logx::info("VIDEO",&format!("Adaptive native codec target_bps={}",codec_bps));
                     }else{logx::warn("VIDEO","Adaptive encoder rate change rejected; previous encoder retained");}
                 }
@@ -1426,7 +1465,7 @@ impl CapturePipeline {
                     let Some(scope)=auth.scope()else{fence_cap.wait_next_tick(period);continue};
                     let next=scope.geometry.source();
                     if next!=source{
-                        match Capturer::new(next.0,next.1,next.2,next.3,width,height,hwnd_addr.map(|h|h as win32::HWND)){
+                        match Capturer::new(next.0,next.1,next.2,next.3,width,height,hwnd_addr.map(|h|h as HWND)){
                             Ok(c)=>{capturer=c;source=next;recover=true},Err(_)=>{fence_cap.wait_next_tick(period);continue}
                         }
                     }
@@ -1519,10 +1558,12 @@ impl Drop for CapturePipeline {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+#[cfg(target_os = "windows")]
 /// Save an RGBA/BGRA top-down image buffer (premultiplied or straight alpha) composited over a solid RGB background.
 pub fn save_bgra_composited_png(
     path: &str,
@@ -1554,7 +1595,7 @@ pub fn save_bgra_composited_png(
     save_bgr24_png_uncompressed(path, &bgr, w, h)
 }
 
-/// Reusable Win32 GDI single-frame capturer for HTTP / custom LoRA closed-loop control.
+/// Reusable single-frame capturer for HTTP / custom LoRA closed-loop control.
 pub struct SingleFrameCapturer {
     inner: Capturer,
 }
@@ -1569,7 +1610,7 @@ impl SingleFrameCapturer {
         src_h: i32,
         dst_w: i32,
         dst_h: i32,
-        target_hwnd: Option<win32::HWND>,
+        target_hwnd: Option<HWND>,
     ) -> Result<Self, String> {
         Ok(Self {
             inner: Capturer::new(
@@ -1593,6 +1634,7 @@ impl SingleFrameCapturer {
 }
 
 /// Encode a BGR24 frame as compact JPEG via `ffmpeg` (fast ~70 KB upload), falling back to zero-dep PNG.
+#[cfg(target_os = "windows")]
 pub fn encode_bgr24_jpeg_or_png(bgr: &[u8], w: usize, h: usize) -> (&'static str, Vec<u8>) {
     if let Ok(ffmpeg) = find_ffmpeg() {
         let size_arg = format!("{}x{}", w, h);
@@ -1637,6 +1679,15 @@ pub fn encode_bgr24_jpeg_or_png(bgr: &[u8], w: usize, h: usize) -> (&'static str
         }
     }
     ("image/png", encode_bgr24_png_uncompressed(bgr, w, h))
+}
+
+/// Encode a BGR24 frame as compact JPEG via ImageIO, falling back to zero-dep PNG.
+#[cfg(target_os = "macos")]
+pub fn encode_bgr24_jpeg_or_png(bgr: &[u8], w: usize, h: usize) -> (&'static str, Vec<u8>) {
+    match macos::encode_jpeg(bgr, w, h) {
+        Some(jpeg) => ("image/jpeg", jpeg),
+        None => ("image/png", encode_bgr24_png_uncompressed(bgr, w, h)),
+    }
 }
 
 pub fn save_bgr24_png_file(path: &str, bgr: &[u8], w: usize, h: usize) -> Result<(), String> {
@@ -1870,7 +1921,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod roi_private_native {
     use super::*;
     use crate::input::pointer_guard::WindowStamp;

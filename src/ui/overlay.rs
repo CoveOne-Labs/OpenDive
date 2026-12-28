@@ -9,18 +9,27 @@
 //! - Renders soft expanding click-ripples & rotated custom CUA cursor (`angle`)
 //! - Automatically hides itself when scene is empty (0% CPU idle overhead!)
 
+// The macOS build shares the data model below but has no native window to draw it in.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+use crate::ui::render::parse_skydive_color;
+#[cfg(target_os = "windows")]
 use crate::ui::render::{
     blend_gdi_text_alpha, blend_over, create_ui_font, draw_arc_aa, draw_circle_aa, draw_glass_pill,
-    draw_ring_aa, draw_segment_aa_alpha, draw_stroke_pill_only, parse_skydive_color,
-    present_layered_argb,
+    draw_ring_aa, draw_segment_aa_alpha, draw_stroke_pill_only, present_layered_argb,
 };
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(target_os = "windows")]
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
 static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static OVERLAY_CONTROLLER: OnceLock<Arc<OverlayController>> = OnceLock::new();
 
@@ -30,6 +39,7 @@ pub fn overlay() -> Arc<OverlayController> {
         .clone()
 }
 
+#[cfg(target_os = "windows")]
 pub fn is_overlay_hwnd(hwnd: win32::HWND) -> bool {
     let raw = OVERLAY_HWND_RAW.load(Ordering::Acquire);
     raw != 0 && hwnd as isize == raw
@@ -196,6 +206,7 @@ impl OverlayController {
     }
 
     pub fn ensure_started(self: &Arc<Self>) {
+        #[cfg(target_os = "windows")]
         if !self.thread_started.swap(true, Ordering::AcqRel) {
             let me = self.clone();
             let _ = std::thread::Builder::new()
@@ -694,6 +705,7 @@ fn parse_points_array(val: Option<&Value>) -> Vec<(f32, f32)> {
     out
 }
 
+#[cfg(target_os = "windows")]
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: win32::HWND,
     msg: win32::UINT,
@@ -707,6 +719,7 @@ unsafe extern "system" fn overlay_wnd_proc(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn run_overlay_loop(ctrl: Arc<OverlayController>) {
     unsafe {
         let hinst = win32::GetModuleHandleW(ptr::null());
@@ -928,6 +941,7 @@ fn run_overlay_loop(ctrl: Arc<OverlayController>) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn render_primitive(
     buf: &mut [u32],
     w: usize,
@@ -1102,6 +1116,7 @@ fn render_primitive(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn peek_msg(msg: &mut win32::MSG) -> bool {
     #[link(name = "user32")]
     extern "system" {

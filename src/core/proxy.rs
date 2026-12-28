@@ -1,9 +1,12 @@
 //! Proxy auto-detection fixing official Skydive.exe's bug:
 //!   1. Respects HTTPS_PROXY / HTTP_PROXY / ALL_PROXY environment variables
 //!   2. Reads Windows WinINet registry (HKCU\...\Internet Settings\ProxyEnable + ProxyServer)
+//!      or, on macOS, the SystemConfiguration proxies (`scutil --proxy`)
 //!   3. Provides direct TUN fallback so BOTH System-Proxy and TUN-mode users connect cleanly!
 
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
+#[cfg(target_os = "windows")]
 use std::ptr;
 
 #[derive(Clone, Debug)]
@@ -32,6 +35,14 @@ pub fn detect_proxy() -> Option<DetectedProxy> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if let Some(mac_proxy) = read_macos_system_proxy() {
+        return Some(DetectedProxy {
+            url: mac_proxy,
+            source: "scutil:proxy",
+        });
+    }
+    #[cfg(target_os = "windows")]
     if let Some(win_proxy) = read_windows_system_proxy() {
         return Some(DetectedProxy {
             url: win_proxy,
@@ -49,6 +60,35 @@ fn normalize_proxy_url(raw: &str) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn read_macos_system_proxy() -> Option<String> {
+    let out = std::process::Command::new("/usr/sbin/scutil").arg("--proxy").output().ok()?;
+    parse_scutil_proxy(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Picks the HTTPS, HTTP or SOCKS proxy, in that order, from `scutil --proxy` output.
+#[cfg(target_os = "macos")]
+fn parse_scutil_proxy(text: &str) -> Option<String> {
+    let value = |key: &str| {
+        text.lines()
+            .filter_map(|l| l.split_once(" : "))
+            .find(|(k, _)| k.trim() == key)
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+    };
+    [("HTTPS", "http"), ("HTTP", "http"), ("SOCKS", "socks5h")].iter().find_map(|(kind, scheme)| {
+        if value(&format!("{kind}Enable")) != Some("1") {
+            return None;
+        }
+        let host = value(&format!("{kind}Proxy"))?;
+        let port = value(&format!("{kind}Port"))?.parse::<u16>().ok()?;
+        // IPv6 literals need brackets in a URL.
+        let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+        Some(format!("{scheme}://{host}:{port}"))
+    })
+}
+
+#[cfg(target_os = "windows")]
 fn parse_proxy_server_string(s: &str) -> Option<String> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -86,6 +126,7 @@ fn parse_proxy_server_string(s: &str) -> Option<String> {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn read_windows_system_proxy() -> Option<String> {
     unsafe {
         let subkey = win32::wide(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
@@ -113,6 +154,7 @@ fn read_windows_system_proxy() -> Option<String> {
     }
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn reg_read_dword(hkey: win32::HKEY, name: &str) -> Option<u32> {
     let wname = win32::wide(name);
     let mut ty: win32::DWORD = 0;
@@ -134,6 +176,7 @@ unsafe fn reg_read_dword(hkey: win32::HKEY, name: &str) -> Option<u32> {
     }
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn reg_read_string(hkey: win32::HKEY, name: &str) -> Option<String> {
     let wname = win32::wide(name);
     let mut ty: win32::DWORD = 0;
@@ -175,6 +218,19 @@ unsafe fn reg_read_string(hkey: win32::HKEY, name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn scutil_output_is_parsed() {
+        let out = "<dictionary> {\n  ExceptionsList : <array> {\n    0 : *.local\n  }\n  HTTPEnable : 1\n  HTTPPort : 7890\n  HTTPProxy : 127.0.0.1\n  HTTPSEnable : 0\n  HTTPSPort : 1\n  HTTPSProxy : off.test\n  SOCKSEnable : 1\n  SOCKSPort : 7891\n  SOCKSProxy : ::1\n}\n";
+        assert_eq!(parse_scutil_proxy(out), Some("http://127.0.0.1:7890".to_string()));
+        let https = out.replace("HTTPSEnable : 0", "HTTPSEnable : 1");
+        assert_eq!(parse_scutil_proxy(&https), Some("http://off.test:1".to_string()));
+        let socks = out.replace("HTTPEnable : 1", "HTTPEnable : 0");
+        assert_eq!(parse_scutil_proxy(&socks), Some("socks5h://[::1]:7891".to_string()));
+        assert_eq!(parse_scutil_proxy("<dictionary> {\n}\n"), None);
+    }
+
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_parse_proxy_formats() {
         assert_eq!(

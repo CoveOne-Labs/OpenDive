@@ -2,8 +2,10 @@
 //! Aligned with official `Skydive.exe` (`DesktopKeyboardWindows.swift` 101-entry `namedKeys` table
 //! and UIPI-aware `SendInput` delivery count verification).
 
+#[cfg(target_os = "windows")]
 use crate::platform::win32;
 
+#[cfg(target_os = "windows")]
 /// Injects low-level Win32 input packets and returns `true` iff Windows accepted all packets
 /// (returns `false` when Windows UIPI blocks injection into an elevated Administrator window).
 pub fn send_inputs(items: &[win32::INPUT]) -> bool {
@@ -20,6 +22,7 @@ pub fn send_inputs(items: &[win32::INPUT]) -> bool {
     sent == items.len() as win32::UINT
 }
 
+#[cfg(target_os = "windows")]
 pub fn hit_child(root: win32::HWND, sx: i32, sy: i32) -> (win32::HWND, i32, i32) {
     struct Ctx {
         sx: i32,
@@ -56,6 +59,7 @@ pub fn hit_child(root: win32::HWND, sx: i32, sy: i32) -> (win32::HWND, i32, i32)
     ctx.best.unwrap_or((root, sx, sy))
 }
 
+#[cfg(target_os = "windows")]
 pub fn is_extended_vk(vk: u16) -> bool {
     matches!(
         vk,
@@ -139,11 +143,17 @@ pub fn map_vk(key: &str) -> Option<u16> {
     if ch.is_ascii_digit() {
         return Some(ch as u16);
     }
-    let scan = unsafe { win32::VkKeyScanW(ch as u16) };
-    if scan == -1 {
-        None
-    } else {
-        Some((scan & 0xFF) as u16)
+    // Other single characters are typed as text on macOS, so they need no key id.
+    #[cfg(target_os = "macos")]
+    return None;
+    #[cfg(target_os = "windows")]
+    {
+        let scan = unsafe { win32::VkKeyScanW(ch as u16) };
+        if scan == -1 {
+            None
+        } else {
+            Some((scan & 0xFF) as u16)
+        }
     }
 }
 

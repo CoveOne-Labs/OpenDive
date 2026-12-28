@@ -1,8 +1,17 @@
+#[cfg(target_os="macos")]
+mod macos;
+#[cfg(target_os="macos")]
+pub(crate) use macos::{visible_tabs,SearchField};
+#[cfg(target_os="windows")]
 use super::{executor::current_browser,pointer_guard::WindowStamp};
+#[cfg(target_os="windows")]
 use windows::{core::BSTR,Win32::{System::Com::*,UI::Accessibility::*}};
+#[cfg(target_os="windows")]
 struct Apartment;
+#[cfg(target_os="windows")]
 impl Drop for Apartment {fn drop(&mut self){unsafe{CoUninitialize()}}}
 
+#[cfg(target_os="windows")]
 pub(crate) struct SearchField {
     client:IUIAutomation2,
     element:IUIAutomationElement,
@@ -21,6 +30,7 @@ fn search_name(name:&str,role:&str,class:&str,id:&str,tab:&str)->bool{
         || matches!(id.as_str(),"searchbox"|"search-input"|"searchboxinput"|"search-input-box"|"search_form_input")
         || matches!(label.as_str(),"ask google"|"询问 google"|"问问 google"|"search"|"google search"|"search google"|"搜索"|"搜索框"|"搜索字词"|"百度搜索"|"搜寻"|"搜尋")
 }
+#[cfg(target_os="windows")]
 impl SearchField {
     // Labels only predict whether we can skip a visual model call.
     pub fn focused()->Option<Self>{Self::read_focus(true)}
@@ -90,6 +100,7 @@ fn only_search_fields(){
     assert!(!search_name("","textbox","","input",""));
 }
 
+#[cfg(target_os="windows")]
 #[test]
 #[ignore="requires isolated Chrome local fixture"]
 fn chrome_edit_smoke(){
@@ -103,6 +114,7 @@ fn chrome_edit_smoke(){
     assert!(f.matches("1024游戏"));
 }
 
+#[cfg(target_os="windows")]
 #[test]
 #[ignore="requires isolated new tab test profile"]
 fn chrome_ntp_smoke(){
@@ -118,6 +130,7 @@ fn chrome_ntp_smoke(){
 }
 
 // Collect only the top browser tab row, never a page's own tab controls.
+#[cfg(target_os="windows")]
 pub fn visible_tabs(ox:i32,oy:i32,w:i32,h:i32)->Option<serde_json::Value>{
     if w<=0 || h<=0{return None}
     let root=current_browser()?;
@@ -148,6 +161,7 @@ pub fn visible_tabs(ox:i32,oy:i32,w:i32,h:i32)->Option<serde_json::Value>{
         Some(serde_json::json!({"title":title,"items":items}))
     }
 }
+#[cfg(target_os="windows")]
 #[test]
 #[ignore="requires isolated Chrome with a visible native tab"]
 fn tab_geometry_smoke(){

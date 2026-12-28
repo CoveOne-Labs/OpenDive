@@ -9,6 +9,16 @@ use std::time::{Duration, Instant};
 
 const SIGNALING_URL: &str = "https://chatgpt.com/realtime/sd";
 
+/// Platform and meta key name announced to the model in `session.computer`.
+#[cfg(target_os = "macos")]
+const COMPUTER_PLATFORM: &str = "macos";
+#[cfg(target_os = "windows")]
+const COMPUTER_PLATFORM: &str = "windows";
+#[cfg(target_os = "macos")]
+const META_KEY: &str = "cmd";
+#[cfg(target_os = "windows")]
+const META_KEY: &str = "win";
+
 pub struct SignalingAnswer {
     pub sdp: String,
     pub session_id: Option<String>,
@@ -164,7 +174,7 @@ pub fn build_bootstrap_payload(
             "frame_telemetry": true,
             "input": input,
             "computer": {
-                "platform": "windows",
+                "platform": COMPUTER_PLATFORM,
                 "inspect": true,
                 "reasoning_effort": reasoning,
                 "command_extensions": ["confirm", "annotations.clear"],
@@ -173,7 +183,7 @@ pub fn build_bootstrap_payload(
                     "keys": [
                         "alt", "backspace", "ctrl", "delete", "down", "end",
                         "enter", "escape", "home", "left", "pagedown", "pageup",
-                        "right", "shift", "space", "tab", "up", "win"
+                        "right", "shift", "space", "tab", "up", META_KEY
                     ]
                 },
                 "drawing": {
@@ -479,7 +489,7 @@ pub async fn exchange_offer_custom_url(
             .header("Content-Type", "application/json")
             .header(
                 "User-Agent",
-                "Skydive/1.0 (Windows 10.0.26100) SkydiveEvents/1",
+                crate::platform::user_agent(),
             )
             .json(&payload);
 
@@ -600,7 +610,7 @@ pub async fn exchange_offer(
             .header("Content-Type", "application/json")
             .header(
                 "User-Agent",
-                "Skydive/1.0 (Windows 10.0.26100) SkydiveEvents/1",
+                crate::platform::user_agent(),
             )
             .json(&payload);
 
