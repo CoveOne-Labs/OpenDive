@@ -1,6 +1,8 @@
 # OpenDive
 
 [![GitHub](https://img.shields.io/badge/GitHub-MARYCOMPLEX%2FOpenDive-181717.svg?logo=github)](https://github.com/MARYCOMPLEX/OpenDive)
+[![CI](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml/badge.svg)](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MARYCOMPLEX/OpenDive?label=Release&color=0284c7)](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Windows x64 only](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20Only-0078D6.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -211,7 +213,19 @@ opendive/
 
 ---
 
-## 编译与测试
+## 下载预编译发行版（推荐）
+
+无需安装 Rust 工具链，直接前往 **[GitHub Releases](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)** 下载 CI 自动编译发布的 Windows x64 绿色发行版：
+
+1. 下载 **`opendive-<version>-windows-x64.zip`**（便携压缩包）或 **`opendive-windows-x64.exe`**（单文件免安装版）。
+2. 双击 `opendive.exe` 即可启动置顶磨砂悬浮胶囊（点击右侧滑块图标或右键浮窗打开本地 Skydive Flight Deck 控制中心）。
+3. 可选使用同页面附带的 `SHA256SUMS.txt` 校验文件完整性。
+
+> 每次推送 `v*` 标签（或在 Actions 中手动触发）时，GitHub Actions（[`.github/workflows/release.yml`](.github/workflows/release.yml)）会自动在 `windows-latest` 上完成单元测试、Release 编译、打包与发布。
+
+---
+
+## 从源码编译与测试
 
 已在 Rust `stable-x86_64-pc-windows-gnu`（MinGW-w64）工具链下完成验证（同样支持 MSVC 工具链）：
 

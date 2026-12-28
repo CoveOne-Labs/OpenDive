@@ -1,6 +1,8 @@
 # OpenDive
 
 [![GitHub](https://img.shields.io/badge/GitHub-MARYCOMPLEX%2FOpenDive-181717.svg?logo=github)](https://github.com/MARYCOMPLEX/OpenDive)
+[![CI](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml/badge.svg)](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MARYCOMPLEX/OpenDive?label=Release&color=0284c7)](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Windows x64 only](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20Only-0078D6.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -211,7 +213,19 @@ opendive/
 
 ---
 
-## Build & Test
+## Download Prebuilt Release (Recommended)
+
+No Rust toolchain required — grab the latest CI-built Windows x64 binary directly from **[GitHub Releases](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)**:
+
+1. Download **`opendive-<version>-windows-x64.zip`** (portable bundle) or **`opendive-windows-x64.exe`** (single standalone executable).
+2. Double-click `opendive.exe` to launch the always-on-top floating capsule (click the sliders icon or right-click to open the local Web Flight Deck panel).
+3. Verify file integrity optionally via the accompanying `SHA256SUMS.txt`.
+
+> Releases are automatically built, tested, and published by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) on every `v*` tag push.
+
+---
+
+## Build & Test (From Source)
 
 Verified with the Rust `stable-x86_64-pc-windows-gnu` (MinGW-w64) toolchain (MSVC is also supported):
 

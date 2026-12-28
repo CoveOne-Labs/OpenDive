@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0). Leave empty to use v<Cargo.toml version>."
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark as prerelease"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows-x64:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
+            $tag = "${{ inputs.tag }}".Trim()
+          } else {
+            $verLine = (Get-Content Cargo.toml | Where-Object { $_ -match '^version\s*=\s*"([^"]+)"' } | Select-Object -First 1)
+            if ($verLine -match '"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              throw "Could not determine version from Cargo.toml"
+            }
+          }
+
+          $isPre = ("${{ inputs.prerelease }}" -eq "true") -or ($tag -match "-")
+          Write-Host "Release tag: $tag (prerelease=$isPre)"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$($isPre.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests before publishing
+        run: cargo test --locked
+
+      - name: Build optimized Windows x64 release binary
+        run: cargo build --locked --release
+
+      - name: Verify release executable
+        run: |
+          $exe = ".\target\release\opendive.exe"
+          if (-not (Test-Path $exe)) { throw "Missing binary: $exe" }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw "opendive.exe --help failed ($LASTEXITCODE)" }
+          $shot = Join-Path $env:RUNNER_TEMP "release_audit_smoke.png"
+          & $exe --preview-theme dark --preview-audit-screenshot $shot
+          if ($LASTEXITCODE -ne 0) { throw "Audit preview failed ($LASTEXITCODE)" }
+
+      - name: Package portable ZIP, standalone EXE, and SHA256SUMS
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $dist = ".\dist"
+          $stage = ".\dist\stage"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dist
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          # Copy standalone binary
+          $standaloneExe = Join-Path $dist "opendive-windows-x64.exe"
+          Copy-Item ".\target\release\opendive.exe" $standaloneExe -Force
+
+          # Build clean portable ZIP bundle
+          Copy-Item ".\target\release\opendive.exe" (Join-Path $stage "opendive.exe") -Force
+          Copy-Item ".\README.md" (Join-Path $stage "README.md") -Force
+          Copy-Item ".\README.zh-CN.md" (Join-Path $stage "README.zh-CN.md") -Force
+          Copy-Item ".\LICENSE" (Join-Path $stage "LICENSE") -Force
+          Copy-Item ".\assets\fonts\OFL-Inter.txt" (Join-Path $stage "OFL-Inter.txt") -Force
+
+          $zipName = "opendive-$tag-windows-x64.zip"
+          $zipPath = Join-Path $dist $zipName
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          Remove-Item -Recurse -Force $stage
+
+          # Generate SHA256SUMS.txt
+          $checksumLines = @()
+          foreach ($f in @($standaloneExe, $zipPath)) {
+            $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $f
+            $checksumLines += "$hash  $name"
+          }
+          $checksumPath = Join-Path $dist "SHA256SUMS.txt"
+          $checksumLines -join "`n" | Set-Content -Path $checksumPath -Encoding utf8 -NoNewline
+
+          Get-ChildItem $dist | Select-Object Name, Length | Format-Table -AutoSize
+          Get-Content $checksumPath
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: OpenDive ${{ steps.meta.outputs.tag }} (Windows x64)
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          make_latest: ${{ steps.meta.outputs.prerelease == 'false' }}
+          body: |
+            ## Downloads · 发行版下载（Windows 10 / 11 x64）
+
+            - **`opendive-${{ steps.meta.outputs.tag }}-windows-x64.zip`** — Portable package containing `opendive.exe`, documentation, and open-source font licenses (**Recommended** / 推荐下载解压即用).
+            - **`opendive-windows-x64.exe`** — Single standalone executable (download and double-click to launch / 单文件绿色版，下载双击即可运行).
+            - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
+
+            ### Quick Start · 快速上手
+            1. Double-click `opendive.exe` to launch the always-on-top floating capsule (press `Ctrl+Alt+Space` anytime to toggle).
+            2. Click the **sliders icon** (or right-click the capsule) to open the **Skydive Flight Deck** Web Control Center (`http://127.0.0.1:17891`) for Codex/CPA accounts, High-Risk Audit policy, VFS notes, and dark/light themes.
+            3. Requires Windows 10/11 x64, OpenAI Codex Desktop (for `SkydiveRTC.dll`, or set `SKYDIVE_RTC_DIR`), and `ffmpeg.exe` on `PATH` (or next to `opendive.exe`).
+          files: |
+            dist/opendive-windows-x64.exe
+            dist/opendive-${{ steps.meta.outputs.tag }}-windows-x64.zip
+            dist/SHA256SUMS.txt

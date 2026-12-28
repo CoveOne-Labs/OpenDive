@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    name: Windows x64 (MSVC) Build & Test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check compilation (--locked)
+        run: cargo check --locked --all-targets
+
+      - name: Run unit tests (--locked)
+        run: cargo test --locked -- --nocapture
+
+      - name: Build release binary (--locked)
+        run: cargo build --locked --release
+
+      - name: Smoke-verify compiled release executable
+        run: |
+          $exe = ".\target\release\opendive.exe"
+          if (-not (Test-Path $exe)) { throw "Missing release binary: $exe" }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw "opendive.exe --help exited with $LASTEXITCODE" }
+          $shot = Join-Path $env:RUNNER_TEMP "ci_audit_modal_smoke.png"
+          & $exe --preview-theme dark --preview-audit-screenshot $shot
+          if ($LASTEXITCODE -ne 0) { throw "opendive.exe audit preview exited with $LASTEXITCODE" }
+          if (-not (Test-Path $shot) -or (Get-Item $shot).Length -lt 10000) {
+            throw "Audit modal preview PNG was not rendered properly"
+          }
+          $sizeMB = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          Write-Host "Release binary verified: $exe ($sizeMB MB)"
+
+      - name: Upload CI build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opendive-windows-x64-ci
+          path: target/release/opendive.exe
+          retention-days: 7
+          if-no-files-found: error
