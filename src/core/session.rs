@@ -16,7 +16,7 @@ use crate::media::frame_authority::FrameAuthority;
 use crate::media::source_roi::RoiAuthority;
 use crate::net::lora;
 use crate::net::rtc::{RtcEvent, RtcPeer, RtcStats};
-use crate::net::signaling::{self, SignalingError};
+use crate::net::signaling::{self, HeartbeatResult, SignalingError};
 use crate::platform::native;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -224,6 +224,164 @@ fn audio_observability_ready_ack_exact_diagnostic_only(){
   let mut bad=v.clone();bad[k]=other;assert!(!ready_ack_matches(&q,&bad));
  }
 }
+const FIRST_HEARTBEAT: Duration = Duration::from_secs(60);
+const HEARTBEAT_RETRY: Duration = Duration::from_secs(10);
+const MAX_HEARTBEAT_FAILURES: u32 = 3;
+
+/// How long to wait before the next heartbeat, or why the session has to end.
+fn after_heartbeat(result: HeartbeatResult, failures: &mut u32) -> Result<Duration, String> {
+    match result {
+        HeartbeatResult::Ok { next_seconds } => {
+            *failures = 0;
+            Ok(Duration::from_secs(next_seconds))
+        }
+        HeartbeatResult::TooEarly { retry_after_seconds } => {
+            logx::info("BILLING", &format!("Heartbeat too early (retry after {}s)", retry_after_seconds));
+            Ok(Duration::from_secs(retry_after_seconds.clamp(5, 60)))
+        }
+        HeartbeatResult::InsufficientBalance(msg) => {
+            Err(if msg.to_ascii_lowercase().contains("balance") {
+                msg
+            } else {
+                format!("Balance exhausted: {msg}")
+            })
+        }
+        HeartbeatResult::TransientError(msg) => {
+            *failures += 1;
+            logx::warn("BILLING", &format!("Heartbeat failed ({}/{}): {}", failures, MAX_HEARTBEAT_FAILURES, msg));
+            if *failures >= MAX_HEARTBEAT_FAILURES {
+                Err(format!("Billing heartbeat failed {failures} times: {msg}"))
+            } else {
+                Ok(HEARTBEAT_RETRY)
+            }
+        }
+    }
+}
+
+/// Pays for a CoveOne session minute by minute. Dropping it stops the payments, so every way out of
+/// `run_session` does.
+struct BillingHeartbeat(tokio::task::JoinHandle<Option<String>>);
+
+impl BillingHeartbeat {
+    /// `send` pays for one more minute. The start fee has covered the first.
+    fn start<F>(
+        first: Duration,
+        mut send: impl FnMut() -> F + Send + 'static,
+        stop: Arc<AtomicBool>,
+        ui_tx: mpsc::UnboundedSender<UiEvent>,
+    ) -> Self
+    where
+        F: std::future::Future<Output = HeartbeatResult> + Send,
+    {
+        Self(tokio::spawn(async move {
+            let mut failures = 0;
+            let mut wait = first;
+            loop {
+                let result = tokio::select! {
+                    biased;
+                    _ = stopped(&stop) => return None,
+                    r = async { tokio::time::sleep(wait).await; send().await } => r,
+                };
+                match after_heartbeat(result, &mut failures) {
+                    Ok(next) => wait = next,
+                    Err(msg) => {
+                        logx::error("BILLING", &msg);
+                        let _ = ui_tx.send(UiEvent::Error(msg.clone()));
+                        stop.store(true, Ordering::Release);
+                        return Some(msg);
+                    }
+                }
+            }
+        }))
+    }
+
+    /// Stops the payments. Returns the error if they are what ended the session.
+    async fn finish(mut self) -> Option<String> {
+        self.0.abort();
+        (&mut self.0).await.ok().flatten()
+    }
+}
+
+impl Drop for BillingHeartbeat {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn stopped(stop: &AtomicBool) {
+    while !stop.load(Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(test)]
+mod billing_heartbeat_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn heartbeat_policy() {
+        let secs = |s| Ok(Duration::from_secs(s));
+        let flaky = || HeartbeatResult::TransientError("HTTP 500".into());
+        let mut n = 0;
+        assert_eq!(after_heartbeat(flaky(), &mut n), secs(10));
+        assert_eq!(after_heartbeat(flaky(), &mut n), secs(10));
+        assert_eq!(after_heartbeat(HeartbeatResult::Ok { next_seconds: 60 }, &mut n), secs(60));
+        assert_eq!(n, 0);
+        assert_eq!(after_heartbeat(HeartbeatResult::TooEarly { retry_after_seconds: 0 }, &mut n), secs(5));
+        assert_eq!(after_heartbeat(HeartbeatResult::TooEarly { retry_after_seconds: 900 }, &mut n), secs(60));
+        assert_eq!(n, 0);
+        assert!(after_heartbeat(flaky(), &mut n).is_ok());
+        assert!(after_heartbeat(flaky(), &mut n).is_ok());
+        assert!(after_heartbeat(flaky(), &mut n).is_err());
+
+        let broke = |m: &str| after_heartbeat(HeartbeatResult::InsufficientBalance(m.into()), &mut 0).unwrap_err();
+        assert_eq!(broke("top up"), "Balance exhausted: top up");
+        assert_eq!(broke("Insufficient balance"), "Insufficient balance");
+    }
+
+    fn start(result: HeartbeatResult, first: Duration) -> (BillingHeartbeat, Arc<AtomicUsize>, Arc<AtomicBool>, mpsc::UnboundedReceiver<UiEvent>) {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::unbounded_channel();
+        let count = sent.clone();
+        let send = move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(result.clone())
+        };
+        (BillingHeartbeat::start(first, send, stop.clone(), tx), sent, stop, rx)
+    }
+
+    #[tokio::test]
+    async fn exhausted_balance_stops_the_session() {
+        let (beat, sent, stop, mut rx) = start(HeartbeatResult::InsufficientBalance("top up".into()), Duration::ZERO);
+        assert!(matches!(rx.recv().await, Some(UiEvent::Error(m)) if m == "Balance exhausted: top up"));
+        assert!(rx.recv().await.is_none());
+        assert!(stop.load(Ordering::Acquire));
+        assert_eq!(beat.finish().await.as_deref(), Some("Balance exhausted: top up"));
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn ended_session_sends_no_more_heartbeats() {
+        let ok = HeartbeatResult::Ok { next_seconds: 60 };
+        let soon = Duration::from_millis(80);
+        // The UI channel closes when the task is gone.
+        let (beat, sent, _stop, mut rx) = start(ok.clone(), soon);
+        drop(beat);
+        assert!(rx.recv().await.is_none());
+        let (beat, sent2, _stop, _rx) = start(ok.clone(), soon);
+        assert_eq!(beat.finish().await, None);
+        let (_beat, sent3, stop, mut rx) = start(ok, Duration::from_secs(60));
+        stop.store(true, Ordering::Release);
+        assert!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().is_none());
+        tokio::time::sleep(soon * 2).await;
+        for n in [sent, sent2, sent3] {
+            assert_eq!(n.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
 pub async fn run_session(
     cfg: SessionConfig,
     shared_state: Arc<SharedAppState>,
@@ -727,6 +885,23 @@ pub async fn run_session(
         return summary;
     }
 
+    let heartbeat = answer
+        .billing_session_id
+        .clone()
+        .filter(|sid| is_custom_webrtc && !sid.is_empty())
+        .map(|billing_sid| {
+            let ep = custom_rtc_ep.clone().unwrap_or_default();
+            let (key, model, proxy) = (custom_rtc_key.clone(), cfg.model.clone(), proxy_override.clone());
+            let send = move || {
+                let (ep, key, sid, model, proxy) =
+                    (ep.clone(), key.clone(), billing_sid.clone(), model.clone(), proxy.clone());
+                async move {
+                    signaling::send_billing_heartbeat(&ep, key.as_deref(), &sid, &model, proxy.as_deref()).await
+                }
+            };
+            BillingHeartbeat::start(FIRST_HEARTBEAT, send, stop_flag.clone(), ui_tx.clone())
+        });
+
     // Wait for WebRTC DataChannel session.created (up to 12s)
     let mut session_id = answer.session_id.clone();
     let mut session_created = false;
@@ -991,6 +1166,8 @@ pub async fn run_session(
     let interactive_mode = cfg.interactive;
     let video_fence_exec = video.fence.clone();
     let authority_exec=frame_authority.clone();
+    // Official Skydive rejects our private events and result fields, also when reached through a custom endpoint.
+    let extended_protocol = is_custom_webrtc && (epoch_protocol || delivery_protocol);
     let exec_thread = std::thread::spawn(move || {
         let fence_ctx = video_fence_exec.clone();
         let mut executor = CommandExecutor::new(
@@ -1243,7 +1420,9 @@ pub async fn run_session(
                     shared_w.update_live_metrics(None, Some(outcome.summary.clone()));
                     let _ = ui_tx_w.send(UiEvent::ActionUpdate(outcome.summary.clone()));
                 }
-                if outcome.code == Some("user_takeover") {
+                if !extended_protocol {
+                    // The command result alone reports the failure.
+                } else if outcome.code == Some("user_takeover") {
                     let mut ev=json!({"type":"computer.user_takeover","command_id":rc.command_id,"reason":"human_mouse_moved","timestamp":now_ntp_ms()});
                     if let Some(e)=rc.turn_epoch{ev["turn_epoch"]=json!(e);}
                     let takeover_ev=ev.to_string();
@@ -1282,7 +1461,7 @@ pub async fn run_session(
                         }
                     }
                 }
-                let ack = build_command_results_json(&results);
+                let ack = build_command_results_json(&results, extended_protocol);
                 let ok = rtc_w.send_json(&ack);
                 if let Some(k)=&result_finish{
                     let accepted=results.iter().any(|r|r.command_id==k.id&&r.turn_epoch==Some(k.epoch)&&r.status=="succeeded");
@@ -1301,7 +1480,7 @@ pub async fn run_session(
                     }
                     let mut post_ctx = snapshot_desktop_context(src_ox, src_oy, src_w, src_h);
                     rec.record_event("win.context", post_ctx.clone());
-                    if is_custom_webrtc {
+                    if extended_protocol {
                         let rel_ms = fence_ctx.latest_push_rel_ms();
                         let seq = fence_ctx.latest_push_seq();
                         if let Some(m) = post_ctx.as_object_mut() {
@@ -1317,7 +1496,7 @@ pub async fn run_session(
                         .to_string();
                         let _ = rtc_w.send_json(&ctx_msg);
                     }
-                } else if is_custom_webrtc {
+                } else if extended_protocol {
                     let mut post_ctx = snapshot_desktop_context(src_ox, src_oy, src_w, src_h);
                     let rel_ms = fence_ctx.latest_push_rel_ms();
                     let seq = fence_ctx.latest_push_seq();
@@ -1499,13 +1678,13 @@ pub async fn run_session(
                 let need_pts0_sync = !calibrated_push_ctx && push_seq >= 1;
                 if sig_changed || need_pts0_sync {
                     if sig_changed {
-                        if !is_custom_webrtc{last_ctx_sig=sig.clone();}
+                        if !extended_protocol { last_ctx_sig = sig.clone(); }
                         if let Some(ref rec) = recorder {
                             rec.record_event("win.context", ctx_val.clone());
                         }
                     }
-                    if push_seq>=1&&!is_custom_webrtc{calibrated_push_ctx=true;}
-                    if is_custom_webrtc {
+                    if push_seq >= 1 && !extended_protocol { calibrated_push_ctx = true; }
+                    if extended_protocol {
                         if let Some(m) = ctx_val.as_object_mut() {
                             m.insert("latest_push_rel_ms".to_string(), json!(push_rel_ms));
                             m.insert("latest_push_seq".to_string(), json!(push_seq));
@@ -1788,7 +1967,7 @@ pub async fn run_session(
                                         }
                                         cvar.notify_all();
                                         if !skipped_results.is_empty() {
-                                            let ack = build_command_results_json(&skipped_results);
+                                            let ack = build_command_results_json(&skipped_results, extended_protocol);
                                             let _ = rtc.send_json(&ack);
                                         }
                                     }
@@ -1883,7 +2062,7 @@ pub async fn run_session(
                                                 g.0=kept;
                                             }
                                             cvar.notify_all();
-                                            if !dropped.is_empty(){let _=rtc.send_json(&build_command_results_json(&dropped));}
+                                            if !dropped.is_empty(){let _=rtc.send_json(&build_command_results_json(&dropped,true));}
                                             let received=Arc::new(AtomicBool::new(false));
                                             if !old_notice&&interactive_mode&&kind=="safety"&&!review_open{
                                                 let browser=if notice.reason_code_safe()=="consequential_intent"&&v["review_offer"]=="select_web_search_text_v1"&&hwnd_addr.is_none(){crate::input::executor::current_browser()}else{None};
@@ -1999,6 +2178,13 @@ pub async fn run_session(
         }
     }
 
+    let billing_error = match heartbeat {
+        Some(h) => h.finish().await,
+        None => None,
+    };
+    let billing_ended = billing_error.is_some();
+    if summary.error.is_none() { summary.error=billing_error; }
+
     {
         let (lock, cvar) = &*cmd_queue;
         if let Ok(mut g) = lock.lock() {
@@ -2077,7 +2263,7 @@ pub async fn run_session(
         }
     }
 
-    if rust_custom && summary.error.is_some() {
+    if (rust_custom || billing_ended) && summary.error.is_some() {
         shared_state.set_live_status("Error", None, None);
     } else if summary.finished {
         shared_state.set_live_status("Done", None, None);

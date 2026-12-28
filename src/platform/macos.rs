@@ -585,9 +585,17 @@ pub fn permissions() -> Permissions {
 /// Shows the system prompts for Screen Recording and Accessibility if they are not granted yet.
 /// The microphone prompt appears when the input device is first opened.
 pub fn request_permissions() {
+    request_screen_recording();
+    request_accessibility();
+}
+
+pub fn request_screen_recording() {
     if !screen_recording_granted() {
         unsafe { CGRequestScreenCaptureAccess() };
     }
+}
+
+pub fn request_accessibility() {
     if !accessibility_granted() {
         let key = cfstr("AXTrustedCheckOptionPrompt");
         unsafe {
@@ -799,11 +807,6 @@ pub fn window_info(h: HWND) -> Option<WindowInfo> {
     list_windows(kCGWindowListOptionIncludingWindow, id)
         .into_iter()
         .find(|w| w.id == id)
-}
-
-/// Front-most window under a screen point.
-pub fn window_at(p: (i32, i32)) -> Option<WindowInfo> {
-    on_screen_windows().into_iter().find(|w| w.rect.contains(p))
 }
 
 /// Front-most ordinary window of the active application, or its desktop window if it has none.

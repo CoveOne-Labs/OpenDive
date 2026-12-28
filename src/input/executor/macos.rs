@@ -168,7 +168,7 @@ pub(super) fn find_window_by_target_or_active(
             })
             .map(WindowInfo::hwnd);
     }
-    if let Some(w) = pt_hint.and_then(mac::window_at).filter(usable) {
+    if let Some(w) = pt_hint.and_then(ui::window_at).filter(usable) {
         return Some(w.hwnd());
     }
     mac::foreground_window().filter(usable).map(|w| w.hwnd())
@@ -207,7 +207,7 @@ pub(super) fn focus_or_launch_target(raw_target: &str) -> bool {
 pub(super) fn ensure_browser_focused_for_tab_chord(_keys: &[String]) {}
 
 pub(super) fn ensure_point_window_focused(sx: i32, sy: i32) {
-    if let Some(w) = mac::window_at((sx, sy)).filter(usable) {
+    if let Some(w) = ui::window_at((sx, sy)).filter(usable) {
         mac::activate_window(w.hwnd());
     }
 }

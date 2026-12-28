@@ -1,31 +1,11 @@
-//! OpenDive (`opendive`): High-performance Rust Windows & macOS alternative client for OpenAI Skydive.
-//!
-//! Architecture:
-//! - `core/`     : CPA/Codex multi-account pool, OAuth refresh, live quota check, logging, proxy detection, session orchestrator
-//! - `net/`      : `rustls` HTTP/2 signaling with fast IPv4/proxy failover + safe `SkydiveRTC.dll` WebRTC wrapper
-//! - `media/`    : Desktop/PrintWindow H.264 video capture pipeline + 48 kHz mono PCM16 FIFO microphone streamer
-//! - `input/`    : Streaming `computer.commands` accumulator + Win32 `SendInput`/`PostMessageW` executor
-//! - `platform/` : Minimal zero-bloat Win32 / macOS framework FFI bindings
-//! - `ui/`       : Always-on-top SDF anti-aliased floating pill UI with native Win32 `EDIT` IME (Web panel + system alerts on macOS)
-//! - `web/`      : Zero-dependency embedded local Web Management Panel (`127.0.0.1`, CPA-compatible JSON import)
+//! Command line entry point: floating UI, `--headless` and `--panel-only`.
 
-mod core;
-mod input;
-mod media;
-mod net;
-mod platform;
+use opendive::core::accounts::SharedAppState;
+use opendive::core::logx;
+use opendive::core::session::{self, SessionConfig, UiEvent};
 #[cfg(target_os = "windows")]
-mod ui;
-#[cfg(target_os = "macos")]
-#[path = "ui/macos.rs"]
-mod ui;
-mod web;
-
-use core::accounts::SharedAppState;
-use core::logx;
-use core::session::{self, SessionConfig, UiEvent};
-#[cfg(target_os = "windows")]
-use platform::win32;
+use opendive::platform::win32;
+use opendive::{ui, web};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -292,7 +272,7 @@ fn main() {
     }
     #[cfg(target_os = "windows")]
     if let Some(ref audit_path) = args.preview_audit_screenshot {
-        let rev = core::safety::build_preview_audit_review();
+        let rev = opendive::core::safety::build_preview_audit_review();
         let theme = args.preview_theme.as_deref().unwrap_or("dark");
         match ui::review_modal::save_review_modal_preview_png(&rev, theme, audit_path) {
             Ok(_) => {

@@ -22,6 +22,8 @@ const META_KEY: &str = "win";
 pub struct SignalingAnswer {
     pub sdp: String,
     pub session_id: Option<String>,
+    /// CoveOne billing session to keep alive with `send_billing_heartbeat`.
+    pub billing_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -177,8 +179,8 @@ pub fn build_bootstrap_payload(
                 "platform": COMPUTER_PLATFORM,
                 "inspect": true,
                 "reasoning_effort": reasoning,
-                "command_extensions": ["confirm", "annotations.clear"],
-                "previews": ["label_text", "ink"],
+                "command_extensions": ["confirm"],
+                "previews": ["label_text"],
                 "keyboard": {
                     "keys": [
                         "alt", "backspace", "ctrl", "delete", "down", "end",
@@ -186,12 +188,7 @@ pub fn build_bootstrap_payload(
                         "right", "shift", "space", "tab", "up", META_KEY
                     ]
                 },
-                "drawing": {
-                    "supported": [
-                        "canvas", "ink", "box", "fill", "rect", "line",
-                        "platter", "circle", "arc", "polyline", "label"
-                    ]
-                },
+                "drawing": { "supported": ["canvas", "ink"] },
                 "timing": {
                     "sleep_mode": "elapsed_credit",
                     "client_monotonic": true,
@@ -501,6 +498,7 @@ pub async fn exchange_offer_custom_url(
             Ok(resp) => {
                 let status = resp.status();
                 let ver = format!("{:?}", resp.version());
+                let billing_session_id = billing_session_id(resp.headers());
                 let body = resp.text().await.unwrap_or_default();
                 if status.is_success() {
                     let parsed: Value = serde_json::from_str(&body).map_err(|e| {
@@ -535,7 +533,11 @@ pub async fn exchange_offer_custom_url(
                             elapsed_ms
                         ),
                     );
-                    return Ok(SignalingAnswer { sdp, session_id });
+                    return Ok(SignalingAnswer {
+                        sdp,
+                        session_id,
+                        billing_session_id,
+                    });
                 }
 
                 let code = status.as_u16();
@@ -653,7 +655,11 @@ pub async fn exchange_offer(
                             elapsed_ms
                         ),
                     );
-                    return Ok(SignalingAnswer { sdp, session_id });
+                    return Ok(SignalingAnswer {
+                        sdp,
+                        session_id,
+                        billing_session_id: None,
+                    });
                 }
 
                 let code = status.as_u16();
@@ -712,8 +718,184 @@ pub fn extract_error_message(body: &str) -> String {
         if let Some(m) = v.get("detail").and_then(|m| m.as_str()) {
             return m.to_string();
         }
+        if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+            return m.to_string();
+        }
     }
     body.chars().take(160).collect()
+}
+
+const BILLING_SESSION_HEADER: &str = "x-coveone-skydive-session";
+const HEARTBEAT_SECONDS: u64 = 60;
+const HEARTBEAT_RETRY_AFTER_SECONDS: u64 = 10;
+
+fn billing_session_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get(BILLING_SESSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub fn normalize_heartbeat_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let base = trimmed.strip_suffix("/heartbeat").unwrap_or(trimmed);
+    Ok(format!("{}/heartbeat", normalize_signaling_url(base)?))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeartbeatResult {
+    Ok { next_seconds: u64 },
+    InsufficientBalance(String),
+    TooEarly { retry_after_seconds: u64 },
+    TransientError(String),
+}
+
+fn classify_heartbeat(code: u16, retry_after: Option<&str>, body: &str) -> HeartbeatResult {
+    let detail = || match extract_error_message(body).trim() {
+        "" => format!("HTTP {}", code),
+        m => m.to_string(),
+    };
+    match code {
+        200..=299 => HeartbeatResult::Ok {
+            next_seconds: serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|v| v.get("next_heartbeat_seconds")?.as_u64())
+                .unwrap_or(HEARTBEAT_SECONDS)
+                .clamp(10, 3600),
+        },
+        402 | 403 => HeartbeatResult::InsufficientBalance(detail()),
+        429 => HeartbeatResult::TooEarly {
+            retry_after_seconds: retry_after
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(HEARTBEAT_RETRY_AFTER_SECONDS),
+        },
+        _ => HeartbeatResult::TransientError(format!("HTTP {}: {}", code, detail())),
+    }
+}
+
+/// Pays for the next minute of a CoveOne Skydive session.
+/// Any HTTP response is final; only network errors move on to the next route.
+pub async fn send_billing_heartbeat(
+    endpoint: &str,
+    api_key: Option<&str>,
+    session_id: &str,
+    model: &str,
+    proxy_override: Option<&str>,
+) -> HeartbeatResult {
+    let target_url = match normalize_heartbeat_url(endpoint) {
+        Ok(u) => u,
+        Err(e) => return HeartbeatResult::TransientError(e),
+    };
+    let payload = json!({ "session_id": session_id, "model": model });
+    // Proxy detection blocks, and the session is streaming by now.
+    let routes = tokio::task::spawn_blocking({
+        let proxy = proxy_override.map(str::to_string);
+        move || build_route_plan(proxy.as_deref())
+    })
+    .await
+    .unwrap_or_default();
+
+    let mut last_err = "No usable network route".to_string();
+    for (label, px_url, conn_s, tot_s, h1_only) in routes {
+        let client = match build_http_client(px_url.as_deref(), conn_s, tot_s, h1_only) {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+        let mut req = client
+            .post(&target_url)
+            .header("User-Agent", crate::platform::user_agent())
+            .json(&payload);
+        if let Some(k) = api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.header("Authorization", format!("Bearer {}", k));
+        }
+
+        match req.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let body = resp.text().await.unwrap_or_default();
+                return classify_heartbeat(code, retry_after.as_deref(), &body);
+            }
+            Err(e) => {
+                last_err = format!("Network error ({}): {}", label, format_error_chain(&e));
+            }
+        }
+    }
+    HeartbeatResult::TransientError(last_err)
+}
+
+#[cfg(test)]
+mod billing_heartbeat_tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
+    #[test]
+    fn heartbeat_url_variants() {
+        let want = "https://api.coveone.dev/v1/realtime/sd/heartbeat";
+        for raw in [
+            "https://api.coveone.dev/v1",
+            "https://api.coveone.dev/v1/",
+            "https://api.coveone.dev/v1/realtime/sd",
+            "https://api.coveone.dev/v1/realtime/sd/",
+            "https://api.coveone.dev/v1/realtime/sd/heartbeat",
+            "api.coveone.dev/v1",
+            "  api.coveone.dev/v1/realtime/sd/heartbeat/ ",
+        ] {
+            assert_eq!(normalize_heartbeat_url(raw).as_deref(), Ok(want), "{raw}");
+        }
+        for raw in ["", "  ", "/"] {
+            assert!(normalize_heartbeat_url(raw).is_err());
+        }
+    }
+
+    #[test]
+    fn billing_session_header_extraction() {
+        for name in ["X-CoveOne-Skydive-Session", "x-coveone-skydive-session", "X-COVEONE-SKYDIVE-SESSION"] {
+            let mut h = HeaderMap::new();
+            h.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_static("  sds_123\t"),
+            );
+            assert_eq!(billing_session_id(&h).as_deref(), Some("sds_123"));
+        }
+        let mut h = HeaderMap::new();
+        assert_eq!(billing_session_id(&h), None);
+        h.insert(BILLING_SESSION_HEADER, HeaderValue::from_static("   "));
+        assert_eq!(billing_session_id(&h), None);
+    }
+
+    #[test]
+    fn heartbeat_response_classification() {
+        let ok = |next_seconds| HeartbeatResult::Ok { next_seconds };
+        assert_eq!(classify_heartbeat(200, None, r#"{"ok":true,"session_id":"s","next_heartbeat_seconds":45}"#), ok(45));
+        assert_eq!(classify_heartbeat(200, None, r#"{"ok":true}"#), ok(60));
+        assert_eq!(classify_heartbeat(204, None, ""), ok(60));
+        assert_eq!(classify_heartbeat(200, None, r#"{"next_heartbeat_seconds":0}"#), ok(10));
+
+        let broke = |m: &str| HeartbeatResult::InsufficientBalance(m.to_string());
+        assert_eq!(classify_heartbeat(402, None, r#"{"error":{"message":"Insufficient balance"}}"#), broke("Insufficient balance"));
+        assert_eq!(classify_heartbeat(403, None, r#"{"message":"Key disabled"}"#), broke("Key disabled"));
+        assert_eq!(classify_heartbeat(402, None, ""), broke("HTTP 402"));
+
+        let early = |retry_after_seconds| HeartbeatResult::TooEarly { retry_after_seconds };
+        assert_eq!(classify_heartbeat(429, Some("17"), "{}"), early(17));
+        assert_eq!(classify_heartbeat(429, None, "{}"), early(10));
+        assert_eq!(classify_heartbeat(429, Some("Wed, 21 Oct 2026 07:28:00 GMT"), "{}"), early(10));
+
+        assert_eq!(
+            classify_heartbeat(500, None, r#"{"error":{"message":"boom"}}"#),
+            HeartbeatResult::TransientError("HTTP 500: boom".to_string())
+        );
+    }
 }
 
 // Authenticated self-hosted relay-only RTC. Existing legacy and official functions remain unchanged.
@@ -937,6 +1119,7 @@ impl NativeSignaling{
             if !(self.generation==0&&self.admission.load(Ordering::Acquire)&&native_retirement_eligible_gateway(code)){self.unknown_post=None;}
             return Err(native_http("signaling",code))
         }
+        let billing_session_id=billing_session_id(r.headers());
         let v=match tokio::select!{biased; _=native_cancelled(stop)=>{native_stage("sdp_body",usize::from(self.generation)+1,t,Some(code),"cancelled_unknown");return Err(SignalingError::Other("Native signaling cancelled after POST response; no duplicate POST".into()))},v=rust_bounded_response(r,131072)=>v}{
             Ok(v)=>v,Err(k)=>{
                 native_stage("sdp_body",usize::from(self.generation)+1,t,Some(code),k);
@@ -949,7 +1132,7 @@ impl NativeSignaling{
         let session_id=v["session"]["id"].as_str().or_else(||v["session_id"].as_str()).map(str::to_owned);
         native_stage("sdp_body",usize::from(self.generation)+1,t,Some(code),"parsed");
         self.unknown_post=None;
-        Ok(SignalingAnswer{sdp,session_id})
+        Ok(SignalingAnswer{sdp,session_id,billing_session_id})
     }
 }
 
@@ -965,9 +1148,9 @@ mod native_signaling_loopback {
     const LEASE:&str=r#"{"schema":"opendive_rtc_ephemeral_lease_v1","remaining_s":120,"ice_servers":[{"urls":["turn:turn.cloudflare.com:3478"],"username":"fixture-only-user","credential":"fixture-only-fake"}]}"#;
     const LEASE_ADMISSION:&str=r#"{"schema":"opendive_rtc_ephemeral_lease_v1","remaining_s":120,"ice_servers":[{"urls":["turn:turn.cloudflare.com:3478"],"username":"fixture-only-user","credential":"fixture-only-fake"}],"signaling_admission":"opendive_signaling_admission_v1"}"#;
     const ANSWER:&str=r#"{"transport":{"sdp":"local-test-answer-only"},"session":{"id":"fixture-session"}}"#;
-    enum Reply{Http(u16,&'static str,Option<u64>),Drop,Truncated,Delayed,Retire(u8)}
+    enum Reply{Http(u16,&'static str,Option<u64>),Drop,Truncated,Delayed,Retire(u8),Billed(&'static str)}
     #[derive(Clone,Debug)]
-    struct Seen{conn:usize,get:bool,post:bool,abort:bool,header_ok:bool,id_ok:bool,id:Option<String>,marker_ok:bool,abort_exact:bool}
+    struct Seen{conn:usize,get:bool,post:bool,abort:bool,heartbeat:Option<Value>,header_ok:bool,id_ok:bool,id:Option<String>,marker_ok:bool,abort_exact:bool}
     #[derive(Default)]
     struct State{accepted:usize,requests:Vec<Seen>,replies:VecDeque<Reply>}
     struct Fixture{ep:String,state:Arc<Mutex<State>>,task:tokio::task::JoinHandle<()>}
@@ -992,6 +1175,7 @@ mod native_signaling_loopback {
             let post=header.starts_with("POST /realtime/sd HTTP/1.1");
             let header_ok=header.lines().any(|l|l.split_once(':').is_some_and(|(k,v)|k.eq_ignore_ascii_case("authorization")&&v.trim()==format!("Bearer {KEY}")));
             let abort=header.starts_with("POST /v1/rtc/abort_offer HTTP/1.1");
+            let heartbeat=header.starts_with("POST /realtime/sd/heartbeat HTTP/1.1").then(||serde_json::from_slice(&body).unwrap_or(Value::Null));
             let id=header.lines().find_map(|l|{let(k,v)=l.split_once(':')?;k.eq_ignore_ascii_case("idempotency-key").then(||v.trim().to_owned())});
             let parsed=serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
             let id_ok=post&&!body.is_empty()&&id.as_ref().is_some_and(|v|v.len()==32&&v.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()));
@@ -1000,7 +1184,7 @@ mod native_signaling_loopback {
             let old=if abort{parsed["request_id"].as_str().map(str::to_owned)}else{None};
             let (reply,abort_exact)={let mut a=state.lock().unwrap();
                 let abort_exact=abort&&parsed.as_object().is_some_and(|o|o.len()==1)&&old.is_some()&&id.is_none()&&a.requests.iter().rev().find(|x|x.post).is_some_and(|x|x.id==old);
-                a.requests.push(Seen{conn,get,post,abort,header_ok,id_ok,id:if abort{old.clone()}else{id},marker_ok,abort_exact});(a.replies.pop_front().unwrap_or(Reply::Http(500,"",None)),abort_exact)};
+                a.requests.push(Seen{conn,get,post,abort,heartbeat,header_ok,id_ok,id:if abort{old.clone()}else{id},marker_ok,abort_exact});(a.replies.pop_front().unwrap_or(Reply::Http(500,"",None)),abort_exact)};
             match reply{
                 Reply::Retire(mode)=>{
                     assert!(abort_exact);
@@ -1016,6 +1200,10 @@ mod native_signaling_loopback {
                         _=>panic!("unexpected mode")
                     };
                     let out=format!("HTTP/1.1 200 Synthetic\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{out_body}",out_body.len());
+                    if s.write_all(out.as_bytes()).await.is_err(){return}
+                }
+                Reply::Billed(session)=>{
+                    let out=format!("HTTP/1.1 201 Synthetic\r\nContent-Type: application/json\r\nX-CoveOne-Skydive-Session: {session}\r\nContent-Length: {}\r\n\r\n{ANSWER}",ANSWER.len());
                     if s.write_all(out.as_bytes()).await.is_err(){return}
                 }
                 Reply::Drop=>return,
@@ -1244,6 +1432,21 @@ mod native_signaling_loopback {
         let mut fresh=s.fresh_after_retirement(true).unwrap();get(&fresh,&stop).await.unwrap();assert!(post(&mut fresh,&stop,1000).await.is_err());
         assert!(!fresh.can_retire_unknown());assert!(fresh.retire_unknown_with_timeout(&stop,Duration::from_secs(1)).await.is_err());
         assert!(fresh.fresh_after_retirement(true).is_err());let seen=f.seen();assert_eq!(seen.len(),5);assert_ne!(seen[1].id,seen[4].id);
+    }
+    #[tokio::test]
+    async fn billing_session_reaches_answer_and_heartbeat(){
+        let f=Fixture::start(vec![Reply::Http(200,LEASE,None),Reply::Billed("sds_1"),Reply::Billed("sds_2"),Reply::Http(200,r#"{"ok":true,"next_heartbeat_seconds":30}"#,None),Reply::Http(429,"",Some(12)),Reply::Http(402,r#"{"error":{"message":"Insufficient balance"}}"#,None)]).await;
+        let mut s=f.attempt();let stop=AtomicBool::new(false);get(&s,&stop).await.unwrap();
+        assert_eq!(post(&mut s,&stop,1000).await.unwrap().billing_session_id.as_deref(),Some("sds_1"));
+        // No local interface has this host address, so the offer triggers no STUN traffic.
+        let custom=exchange_offer_custom_url(&f.ep,Some(KEY),"public",&OFFER.replace("relay","host"),"sd-fast","low",Some("direct")).await;
+        assert_eq!(custom.ok().and_then(|a|a.billing_session_id).as_deref(),Some("sds_2"));
+        let beat=||send_billing_heartbeat(&f.ep,Some(KEY),"sds_1","sd-fast",Some("direct"));
+        assert_eq!(beat().await,HeartbeatResult::Ok{next_seconds:30});
+        assert_eq!(beat().await,HeartbeatResult::TooEarly{retry_after_seconds:12});
+        assert_eq!(beat().await,HeartbeatResult::InsufficientBalance("Insufficient balance".into()));
+        let seen=f.seen();assert_eq!(seen.len(),6);
+        assert!(seen[3..].iter().all(|x|x.header_ok&&x.heartbeat==Some(json!({"session_id":"sds_1","model":"sd-fast"}))));
     }
     #[test]
     fn endpoint_validation_rejects_external_insecure_and_userinfo(){

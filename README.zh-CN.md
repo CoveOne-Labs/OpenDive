@@ -245,6 +245,16 @@ cargo build --release
 
 ---
 
+## 桌面应用（macOS 与 Windows）
+
+[`desktop/`](desktop/README.md) 是面向 CoveOne 的轻量 Tauri v2 应用：一个悬浮胶囊，只需填写 Endpoint 与 API Key，无需导入账号。
+
+```sh
+cd desktop && npm install && npm run build
+```
+
+---
+
 ## 使用说明
 
 ### 1. 浮窗交互模式（默认）

@@ -2841,7 +2841,7 @@ mod tests {
             timestamp: Some(123456),
             code: out_insp.code,
             output: out_insp.output,
-        }]);
+        }], true);
         let parsed: Value = serde_json::from_str(&wire).unwrap();
         let res0_out = &parsed["results"][0]["output"];
         assert!(res0_out.get("fence_rel_ms").is_some());

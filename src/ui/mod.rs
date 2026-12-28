@@ -13,6 +13,7 @@
 //! - Live hooks connecting `ReviewBroker` to `review_modal::spawn_review_modal`
 
 pub mod canvas;
+pub mod host;
 pub mod overlay;
 pub mod popups;
 pub mod render;
@@ -66,6 +67,14 @@ pub fn is_own_hwnd(hwnd: win32::HWND) -> bool {
     }
 }
 
+/// Remembers the window in front so `restore_external_foreground` can return to it.
+pub fn note_foreground() {
+    let fg = unsafe { win32::GetForegroundWindow() };
+    if !fg.is_null() && !is_own_hwnd(fg) {
+        LAST_EXTERNAL_FG_HWND.store(fg as isize, Ordering::Release);
+    }
+}
+
 pub fn last_external_foreground_hwnd() -> Option<win32::HWND> {
     let raw = LAST_EXTERNAL_FG_HWND.load(Ordering::Acquire);
     if raw != 0 {
@@ -91,6 +100,7 @@ pub fn restore_external_foreground() {
 }
 
 pub fn set_pill_click_through(passthrough: bool) {
+    host::set_click_through(passthrough);
     for slot in [&PILL_HWND_RAW, &EDIT_HWND_RAW] {
         let raw = slot.load(Ordering::Acquire);
         if raw != 0 {
@@ -1980,10 +1990,7 @@ unsafe extern "system" fn main_wnd_proc(
                 win32::PostMessageW(hwnd, win32::WM_CLOSE, 0, 0);
                 return 0;
             }
-            let fg = win32::GetForegroundWindow();
-            if !fg.is_null() && !is_own_hwnd(fg) {
-                LAST_EXTERNAL_FG_HWND.store(fg as isize, Ordering::Release);
-            }
+            note_foreground();
             st.poll_events();
             st.anim_tick = st.anim_tick.wrapping_add(1);
             let need_anim = matches!(st.phase, UiPhase::Connecting(_) | UiPhase::Live { .. })

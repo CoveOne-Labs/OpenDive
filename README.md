@@ -245,6 +245,16 @@ The release executable is written to `target\release\opendive.exe`.
 
 ---
 
+## Desktop App (macOS & Windows)
+
+[`desktop/`](desktop/README.md) is a lightweight Tauri v2 app for CoveOne: a floating pill that needs only an endpoint and an API key, with no accounts to import.
+
+```sh
+cd desktop && npm install && npm run build
+```
+
+---
+
 ## Usage
 
 ### 1. Floating Pill Mode (Default)

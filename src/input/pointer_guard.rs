@@ -100,7 +100,7 @@ pub(super) fn pin(frame:(i32,i32),frame_size:(i32,i32),origin:(i32,i32),size:(i3
  #[cfg(target_os="macos")] {
   // Pointer moves run at 125 Hz and need no target; only commits pay for a window lookup.
   if !for_commit{return Some(PointerPin{frame,screen,local:screen,root:None,child:None,targeted:false})}
-  let hit=w::window_at(screen)?;if ui::is_own_window(&hit){return None}
+  let hit=ui::window_at(screen)?;if ui::is_own_window(&hit){return None}
   let root=WindowStamp::from_info(&hit)?;
   // A menu or sheet over the target is not in the captured window, so the model cannot have meant it.
   if let Some(init)=initial{if !init.identity_eq(&root)||root.size()!=size||root.dpi!=init.dpi{return None}}

@@ -392,7 +392,10 @@ impl CommandAccumulator {
     }
 }
 
-pub fn build_command_results_json(results: &[CommandResult]) -> String {
+/// Official Skydive validates results strictly: one unknown field and it drops the whole event with
+/// "Expected a valid computer-profile event." Only `extended` sessions, where the server negotiated
+/// an OpenDive protocol, get our own `output` fields (`commit_state`, fence data, ...) and codes.
+pub fn build_command_results_json(results: &[CommandResult], extended: bool) -> String {
     let items: Vec<Value> = results
         .iter()
         .map(|r| {
@@ -408,11 +411,12 @@ pub fn build_command_results_json(results: &[CommandResult]) -> String {
                     obj.insert("timestamp".to_string(), json!(ts));
                 }
             }
-            if let Some(code) = r.code {
+            if let Some(code) = r.code.filter(|_| extended || r.status == "failed") {
                 obj.insert("code".to_string(), json!(code));
             }
-            if let Some(ref output) = r.output {
-                obj.insert("output".to_string(), output.clone());
+            let output = if extended { r.output.clone() } else { official_output(r) };
+            if let Some(output) = output {
+                obj.insert("output".to_string(), output);
             }
             Value::Object(obj)
         })
@@ -423,6 +427,12 @@ pub fn build_command_results_json(results: &[CommandResult]) -> String {
         "results": items,
     })
     .to_string()
+}
+
+/// The part of a result's output that official Skydive knows: a `confirm` review or a canvas list.
+fn official_output(r: &CommandResult) -> Option<Value> {
+    let output = r.output.as_ref().filter(|_| r.status == "succeeded")?;
+    ["review", "canvases"].into_iter().find_map(|k| output.get(k).map(|v| json!({ k: v })))
 }
 
 pub fn build_input_nack_json(command_id:&str,code:&str,message:&str)->String{build_input_nack_for_turn(command_id,code,message,None)}
@@ -687,7 +697,7 @@ mod tests {
                 code: None,
                 output: None,
             },
-        ]);
+        ], false);
         let v: Value = serde_json::from_str(&s).unwrap();
         assert_eq!(v["type"], "computer.command.results");
         assert_eq!(v["results"][0]["status"], "succeeded");
@@ -701,6 +711,46 @@ mod tests {
                 .unwrap();
         assert_eq!(nack["type"], "computer.input.nack");
         assert_eq!(nack["command_id"], "cmd_uipi");
+    }
+
+    #[test]
+    fn test_official_results_omit_private_fields() {
+        let result = |status, code, output| CommandResult {
+            turn_epoch: None,
+            command_id: "cmd_1".to_string(),
+            status,
+            timestamp: (status == "succeeded").then_some(4006638604968),
+            code,
+            output: Some(output),
+        };
+        let results = [
+            result("succeeded", None, json!({ "commit_state": "committed" })),
+            result("interrupted", Some("commit_uncertain"), json!({ "reason": "hotkey_incomplete_or_rejected", "not_executed": false })),
+            result("failed", Some("execution_failed"), json!({ "motion_outcome": "Failed" })),
+            result("succeeded", None, json!({ "fence_seq": 2, "timed_out": false })),
+            result("succeeded", None, json!({ "review": "elapsed", "commit_state": "committed" })),
+            result("succeeded", None, json!({ "canvases": [] })),
+        ];
+        let wire = |extended| -> Value {
+            serde_json::from_str(&build_command_results_json(&results, extended)).unwrap()
+        };
+        assert_eq!(
+            wire(false)["results"],
+            json!([
+                { "command_id": "cmd_1", "status": "succeeded", "timestamp": 4006638604968i64 },
+                { "command_id": "cmd_1", "status": "interrupted" },
+                { "command_id": "cmd_1", "status": "failed", "code": "execution_failed" },
+                { "command_id": "cmd_1", "status": "succeeded", "timestamp": 4006638604968i64 },
+                { "command_id": "cmd_1", "status": "succeeded", "timestamp": 4006638604968i64, "output": { "review": "elapsed" } },
+                { "command_id": "cmd_1", "status": "succeeded", "timestamp": 4006638604968i64, "output": { "canvases": [] } },
+            ])
+        );
+
+        let extended = wire(true);
+        for (sent, r) in extended["results"].as_array().unwrap().iter().zip(&results) {
+            assert_eq!(sent.get("output"), r.output.as_ref());
+            assert_eq!(sent.get("code").and_then(Value::as_str), r.code);
+        }
     }
 
     #[test]
@@ -759,7 +809,7 @@ use super::*;
  assert!(parse_terminal_notice(&json!({"type":"computer.safety.finished","event_id":"m","blocked_id":"b","turn_epoch":3,"outcome":"blocked","not_executed":false,"requires_user_action":true,"reason_code":"protected_scope"})).is_none());
 }
 #[test]fn mixed_epoch_result_stays_individual(){
- let s=build_command_results_json(&[CommandResult{turn_epoch:Some(1),command_id:"a".into(),status:"skipped",timestamp:None,code:None,output:None},CommandResult{turn_epoch:Some(2),command_id:"b".into(),status:"interrupted",timestamp:None,code:Some("cancelled_before_commit"),output:None}]);
+ let s=build_command_results_json(&[CommandResult{turn_epoch:Some(1),command_id:"a".into(),status:"skipped",timestamp:None,code:None,output:None},CommandResult{turn_epoch:Some(2),command_id:"b".into(),status:"interrupted",timestamp:None,code:Some("cancelled_before_commit"),output:None}],true);
  let v:Value=serde_json::from_str(&s).unwrap();assert_eq!(v["results"][0]["turn_epoch"],1);assert_eq!(v["results"][1]["turn_epoch"],2);
 }
 }

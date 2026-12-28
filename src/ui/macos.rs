@@ -5,6 +5,7 @@
 //! annotations and canvases the model asked for.
 
 pub mod canvas;
+pub mod host;
 pub mod overlay;
 pub mod render;
 
@@ -32,6 +33,9 @@ const ALERT_BUNDLE: &str = "com.apple.UserNotificationCenter";
 
 /// What `/api/overview` reports about the session controls. Unset in `--panel-only` mode.
 static CONTROLS: OnceLock<Controls> = OnceLock::new();
+
+/// Last application in front that is not this one. Stays 0 unless a host calls `note_foreground`.
+static LAST_EXTERNAL_PID: AtomicU32 = AtomicU32::new(0);
 
 /// Reviews whose alert is on screen.
 static OPEN_ALERTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -87,10 +91,37 @@ pub fn is_own_hwnd(hwnd: mac::HWND) -> bool {
     mac::window_info(hwnd).is_some_and(|w| is_own_window(&w))
 }
 
-/// Nothing here takes focus from the user's application, so there is nothing to give back.
-pub fn restore_external_foreground() {}
+/// Remembers the application in front. A host whose own windows take focus calls this regularly.
+pub fn note_foreground() {
+    if let Some(pid) = mac::front_pid().filter(|pid| *pid != std::process::id()) {
+        LAST_EXTERNAL_PID.store(pid, Ordering::Release);
+    }
+}
 
-pub fn set_pill_click_through(_passthrough: bool) {}
+/// Gives focus back to the user's application if one of this process's windows has it. The panel
+/// and the safety alert never take it, so this only does something for a host.
+pub fn restore_external_foreground() {
+    if mac::front_pid() != Some(std::process::id()) {
+        return;
+    }
+    let pid = LAST_EXTERNAL_PID.load(Ordering::Acquire);
+    let last = mac::on_screen_windows().into_iter().find(|w| w.pid == pid && w.is_normal());
+    if let Some(w) = last {
+        mac::activate_window(w.hwnd());
+    }
+}
+
+pub fn set_pill_click_through(passthrough: bool) {
+    host::set_click_through(passthrough);
+}
+
+/// Front-most window that would receive a click at a screen point.
+pub fn window_at(p: (i32, i32)) -> Option<WindowInfo> {
+    mac::on_screen_windows()
+        .into_iter()
+        .filter(|w| !host::lets_clicks_through(w.id as usize))
+        .find(|w| w.rect.contains(p))
+}
 
 /// Session controls and permission state for the panel, or `null` when nothing would run them.
 pub fn session_controls() -> Value {

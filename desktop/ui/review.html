@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Review Action</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="review.js"></script>
+</head>
+<body>
+  <main class="review" id="review" role="alertdialog" aria-modal="true" aria-labelledby="title" aria-describedby="action detail">
+    <header data-tauri-drag-region>
+      <svg width="32" height="32" viewBox="0 0 32 32" stroke-width="2.2" aria-hidden="true"><path d="M16 4.5 29 27H3z"/><path d="M16 13v6.5M16 23.4v.1"/></svg>
+      <div>
+        <h1 id="title">Allow this action?</h1>
+        <p class="review-risk" id="risk"></p>
+      </div>
+    </header>
+    <div class="review-body" tabindex="-1">
+      <p class="review-action" id="action"></p>
+      <p id="detail"></p>
+      <pre id="command"></pre>
+    </div>
+    <p class="review-risk" id="countdown" hidden></p>
+    <footer>
+      <button class="button" id="alternative" type="button" hidden></button>
+      <button class="button" id="allow" type="button" disabled>Allow</button>
+      <button class="button prominent" id="deny" type="button">Deny</button>
+    </footer>
+  </main>
+</body>
+</html>
