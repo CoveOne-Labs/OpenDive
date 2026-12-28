@@ -113,13 +113,23 @@ impl TurnLease{
 }
 // A present lease means relay-only, enforced on both descriptions and on the nominated pair.
 // None is direct ICE for endpoints that do not issue leases.
-pub struct RustRtcConfig{pub turn:Option<TurnLease>,#[cfg(windows)]pub opus_dll:PathBuf,#[cfg(windows)]pub opus_sha256:String}
+pub struct RustRtcConfig{pub turn:Option<TurnLease>,#[cfg(windows)]pub opus_dll:Option<PathBuf>,#[cfg(windows)]pub opus_sha256:Option<String>}
 impl RustRtcConfig{
     fn valid(&self)->bool{
-        #[cfg(windows)]if !self.opus_dll.is_absolute()||self.opus_sha256.len()!=64{return false}
+        #[cfg(windows)]
+        match (&self.opus_dll,&self.opus_sha256){
+            (Some(dll),Some(sha)) if !dll.is_absolute()||sha.len()!=64=>return false,
+            (Some(_),None)|(None,Some(_))=>return false,
+            _=>{}
+        }
         self.turn.as_ref().is_none_or(TurnLease::valid)
     }
-    #[cfg(windows)]fn opus(&self)->Result<OpusEncoder>{OpusEncoder::open(&self.opus_dll,&self.opus_sha256).map_err(err)}
+    #[cfg(windows)]fn opus(&self)->Result<OpusEncoder>{
+        match (&self.opus_dll,&self.opus_sha256){
+            (Some(dll),Some(sha))=>OpusEncoder::open(dll,sha).map_err(err),
+            _=>OpusEncoder::builtin().map_err(err),
+        }
+    }
     #[cfg(target_os="macos")]fn opus(&self)->Result<OpusEncoder>{OpusEncoder::system().map_err(err)}
 }
 #[derive(Debug,Clone,Copy)]pub struct VideoReceipt{pub rtp_timestamp:u32,pub packets:usize,pub completed_at:Instant}

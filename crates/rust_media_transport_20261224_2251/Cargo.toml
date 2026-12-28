@@ -17,3 +17,6 @@ bytes = "=1.12.2"
 rand = "=0.10.5"
 
 ring = "=0.17.14"
+
+[target.'cfg(windows)'.dependencies]
+opus1 = "=0.3.0"

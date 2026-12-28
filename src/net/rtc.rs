@@ -437,17 +437,39 @@ impl Drop for DllRtcPeer {
     }
 }
 
+/// Optional pinned libopus next to the executable. Without it the peer uses the built-in Rust encoder.
+#[cfg(target_os = "windows")]
+fn windows_opus_override() -> (Option<PathBuf>, Option<String>) {
+    const DLL: &str = "libopus-0-c2bd8d81f45bd5e3c5a21a9271c4ffdb.dll";
+    const SHA256: &str = "c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871";
+    let dll = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(DLL)))
+        .filter(|dll| dll.is_file());
+    let sha256 = dll.as_ref().map(|_| SHA256.to_owned());
+    (dll, sha256)
+}
+
 pub enum RtcPeer { #[cfg(target_os = "windows")] Dll(DllRtcPeer), Rust(CompatRtcPeer) }
 impl RtcPeer{
     #[cfg(target_os = "windows")]
-    pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{DllRtcPeer::new().map(|(p,r)|(Self::Dll(p),r))}
+    pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        match DllRtcPeer::new(){
+            Ok((p,r))=>Ok((Self::Dll(p),r)),
+            Err(e)=>{
+                logx::warn("RTC",&format!("{e} Falling back to built-in Rust WebRTC peer (direct ICE)."));
+                let (opus_dll,opus_sha256)=windows_opus_override();
+                CompatRtcPeer::new(RustRtcConfig{turn:None,opus_dll,opus_sha256}).map(|(p,r)|(Self::Rust(p),r))
+            }
+        }
+    }
     /// SkydiveRTC.dll has no macOS build, so the in-process peer also serves the official backend (direct ICE, no relay lease).
     #[cfg(target_os = "macos")]
     pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{CompatRtcPeer::new(RustRtcConfig{turn:None}).map(|(p,r)|(Self::Rust(p),r))}
     #[cfg(target_os = "windows")]
     pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
-        let dll=std::env::current_exe().map_err(|_|"Cannot resolve executable directory".to_owned())?.parent().ok_or_else(||"Missing executable directory".to_owned())?.join("libopus-0-c2bd8d81f45bd5e3c5a21a9271c4ffdb.dll");
-        CompatRtcPeer::new(RustRtcConfig{turn:Some(lease),opus_dll:dll,opus_sha256:"c2bd8d81f45bd5e3c5a21a9271c4ffdb70e22ff08e2d9bc5028b98575392f871".to_owned()}).map(|(p,r)|(Self::Rust(p),r))
+        let (opus_dll,opus_sha256)=windows_opus_override();
+        CompatRtcPeer::new(RustRtcConfig{turn:Some(lease),opus_dll,opus_sha256}).map(|(p,r)|(Self::Rust(p),r))
     }
     #[cfg(target_os = "macos")]
     pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{CompatRtcPeer::new(RustRtcConfig{turn:Some(lease)}).map(|(p,r)|(Self::Rust(p),r))}

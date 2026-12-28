@@ -38,11 +38,15 @@ impl Library{
         Ok(unsafe{std::mem::transmute_copy(&p)})
     }
 }
-pub struct OpusEncoder{
-    state:NonNull<c_void>,encode:Encode,destroy:Destroy,num_samples:NumSamples,_library:Library,_exclusive:PhantomData<Cell<()>>,
+enum OpusBackend{
+    Dll{state:NonNull<c_void>,encode:Encode,destroy:Destroy,num_samples:NumSamples,_library:Library},
+    Builtin(Box<opus1::OpusEncoder>),
 }
-// libopus encoder state is owned by this object and its API is invoked only with
-// &mut self. Moving exclusive ownership between worker threads is not concurrency.
+pub struct OpusEncoder{
+    backend:OpusBackend,_exclusive:PhantomData<Cell<()>>,
+}
+// libopus encoder state and opus1::OpusEncoder are owned exclusively by this object
+// and invoked only with &mut self. Moving ownership between worker threads is safe.
 unsafe impl Send for OpusEncoder{}
 impl OpusEncoder{
     pub fn open(path:&Path,sha256:&str)->Result<Self,&'static str>{
@@ -50,16 +54,37 @@ impl OpusEncoder{
         let v=unsafe{version()};if v.is_null(){return Err("opus_version")}
         let txt=unsafe{std::ffi::CStr::from_ptr(v)}.to_str().map_err(|_|"opus_version")?;if !txt.starts_with("libopus 1."){return Err("opus_version")}
         let mut error=0;let state=unsafe{create(48000,1,OPUS_APPLICATION_VOIP,&mut error)};if error!=0{if !state.is_null(){unsafe{destroy(state)}}return Err("opus_create")}
-        Ok(Self{state:NonNull::new(state).ok_or("opus_create")?,encode,destroy,num_samples,_library:lib,_exclusive:PhantomData})
+        Ok(Self{backend:OpusBackend::Dll{state:NonNull::new(state).ok_or("opus_create")?,encode,destroy,num_samples,_library:lib},_exclusive:PhantomData})
+    }
+    pub fn builtin()->Result<Self,&'static str>{
+        let enc=opus1::OpusEncoder::new(opus1::SampleRate::Hz48000,opus1::Channels::Mono,opus1::Application::Voip).map_err(|_|"opus_create")?;
+        Ok(Self{backend:OpusBackend::Builtin(Box::new(enc)),_exclusive:PhantomData})
     }
     pub fn encode_20ms(&mut self,samples:&[i16])->Result<Bytes,&'static str>{
         if samples.len()!=960{return Err("opus_pcm20ms")}
         let mut out=[0u8;1275];
-        let n=unsafe{(self.encode)(self.state.as_ptr(),samples.as_ptr(),960,out.as_mut_ptr(),out.len() as i32)};
-        if n<=0||n as usize>out.len(){return Err("opus_encode")}
-        if unsafe{(self.num_samples)(out.as_ptr(),n,48000)}!=960{return Err("opus_duration")}
-        Ok(Bytes::copy_from_slice(&out[..n as usize]))
+        match &mut self.backend{
+            OpusBackend::Dll{state,encode,num_samples,..}=>{
+                let n=unsafe{encode(state.as_ptr(),samples.as_ptr(),960,out.as_mut_ptr(),out.len() as i32)};
+                if n<=0||n as usize>out.len(){return Err("opus_encode")}
+                if unsafe{num_samples(out.as_ptr(),n,48000)}!=960{return Err("opus_duration")}
+                Ok(Bytes::copy_from_slice(&out[..n as usize]))
+            }
+            OpusBackend::Builtin(enc)=>{
+                let n=enc.encode_i16(samples,960,&mut out).map_err(|_|"opus_encode")?;
+                if n==0||n>out.len(){return Err("opus_encode")}
+                let nb=opus1::packet::nb_samples(&out[..n],opus1::SampleRate::Hz48000).map_err(|_|"opus_duration")?;
+                if nb!=960{return Err("opus_duration")}
+                Ok(Bytes::copy_from_slice(&out[..n]))
+            }
+        }
     }
     pub fn encode_batch(&mut self,pcm:&[i16])->Result<Vec<Bytes>,&'static str>{pcm20ms(pcm)?.map(|p|self.encode_20ms(p)).collect()}
 }
-impl Drop for OpusEncoder{fn drop(&mut self){unsafe{(self.destroy)(self.state.as_ptr());}}}
+impl Drop for OpusEncoder{
+    fn drop(&mut self){
+        if let OpusBackend::Dll{state,destroy,..}=&self.backend{
+            unsafe{destroy(state.as_ptr());}
+        }
+    }
+}
