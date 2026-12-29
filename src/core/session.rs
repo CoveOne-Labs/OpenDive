@@ -15,7 +15,7 @@ use crate::media::capture::{self, CapturePipeline, SingleFrameCapturer};
 use crate::media::frame_authority::FrameAuthority;
 use crate::media::source_roi::RoiAuthority;
 use crate::net::lora;
-use crate::net::rtc::{RtcEvent, RtcPeer, RtcStats};
+use crate::net::rtc::{RtcBackend, RtcEvent, RtcPeer, RtcStats};
 use crate::net::signaling::{self, HeartbeatResult, SignalingError};
 use crate::platform::native;
 use serde_json::{json, Value};
@@ -73,6 +73,8 @@ pub struct SessionConfig {
     pub audio_file: Option<String>,
     /// Interactive floating-pill UI session (supports standby on empty prompt & multi-task steering).
     pub interactive: bool,
+    /// Optional explicit WebRTC/video backend selection (`None` keeps CLI env/auto defaults).
+    pub rtc_backend: Option<RtcBackend>,
 }
 
 impl Default for SessionConfig {
@@ -99,6 +101,7 @@ impl Default for SessionConfig {
             lora_step_delay_ms: 650,
             audio_file: None,
             interactive: false,
+            rtc_backend: None,
         }
     }
 }
@@ -132,13 +135,42 @@ impl SessionHandle {
     }
 }
 
-async fn gather_verified_native_peer(leases:Vec<crate::net::rtc::TurnLease>,stop:&AtomicBool,emit:&impl Fn(UiEvent))->Result<(RtcPeer,mpsc::UnboundedReceiver<RtcEvent>),String>{
+fn use_rust_custom_relay(
+    is_custom_webrtc: bool,
+    custom_rtc_key: Option<&str>,
+    custom_rtc_ep: Option<&str>,
+    rtc_backend: Option<RtcBackend>,
+    env_backend: Option<&str>,
+) -> bool {
+    let eligible = is_custom_webrtc
+        && custom_rtc_key.is_some_and(|k| !k.trim().is_empty())
+        && custom_rtc_ep.is_some_and(|e| !e.trim().to_ascii_lowercase().starts_with("http://"));
+    if !eligible {
+        return false;
+    }
+    match rtc_backend {
+        Some(RtcBackend::Builtin) => true,
+        Some(RtcBackend::LegacyDll) => false,
+        None => env_backend != Some("legacy-dll"),
+    }
+}
+
+async fn gather_verified_native_peer(
+    leases: Vec<crate::net::rtc::TurnLease>,
+    rtc_backend: Option<RtcBackend>,
+    stop: &AtomicBool,
+    emit: &impl Fn(UiEvent),
+) -> Result<(RtcPeer, mpsc::UnboundedReceiver<RtcEvent>), String> {
     let mut result=Err("No relay ICE candidate became ready".to_owned());
     // Each failure is before any offer POST; the old peer is closed before a fresh attempt.
     for (attempt,lease) in leases.into_iter().enumerate(){
         if stop.load(Ordering::Relaxed){break}
         emit(UiEvent::Connecting("Gathering verified relay ICE candidates…".to_string()));
-        match RtcPeer::new_rust(lease){
+        let created = match rtc_backend {
+            Some(RtcBackend::Builtin) => RtcPeer::new_rust_builtin(lease),
+            _ => RtcPeer::new_rust(lease),
+        };
+        match created{
             Ok((p,r))=>{
                 let t=Instant::now();
                 while !p.shared().gather_done.load(Ordering::Acquire)&&!p.shared().closed.load(Ordering::Acquire)&&t.elapsed()<Duration::from_secs(19)&&!stop.load(Ordering::Relaxed){
@@ -170,6 +202,21 @@ fn native_signaling_fresh_ice_offer_identity(){
     assert!(!fresh_ice_offer_identity(old,&new.replace("new-secret","old-secret")));
     assert!(!fresh_ice_offer_identity(old,"v=0\r\na=ice-ufrag:new\r\n"));
 }
+
+#[cfg(test)]
+#[test]
+fn rtc_backend_controls_custom_relay_selection() {
+    let key = Some("sk-test");
+    let https = Some("https://api.coveone.dev/v1");
+    let http = Some("http://127.0.0.1:8080/v1");
+
+    assert!(use_rust_custom_relay(true, key, https, Some(RtcBackend::Builtin), Some("legacy-dll")));
+    assert!(!use_rust_custom_relay(true, key, https, Some(RtcBackend::LegacyDll), None));
+    assert!(use_rust_custom_relay(true, key, https, None, None));
+    assert!(!use_rust_custom_relay(true, key, https, None, Some("legacy-dll")));
+    assert!(!use_rust_custom_relay(true, key, http, Some(RtcBackend::Builtin), None));
+    assert!(!use_rust_custom_relay(false, key, https, Some(RtcBackend::Builtin), None));
+}
 // This path runs only before the first answer is applied and before video/audio/action workers.
 async fn recover_unknown_native_admission(
     previous:&RtcPeer,signal:&mut signaling::NativeSignaling,old_offer:&str,
@@ -191,7 +238,7 @@ async fn recover_unknown_native_admission(
         }
         let leases=fresh.fetch_turn_leases(stop).await?;
         if leases.is_empty(){return Err(SignalingError::Other("Native signaling recovery requires fresh relay lease".into()))}
-        let (p,r)=gather_verified_native_peer(leases,stop,emit).await.map_err(SignalingError::Other)?;
+        let (p,r)=gather_verified_native_peer(leases,cfg.rtc_backend,stop,emit).await.map_err(SignalingError::Other)?;
         let offer=p.offer_sdp().map_err(SignalingError::Other)?;
         if !fresh_ice_offer_identity(old_offer,&offer){return Err(SignalingError::Other("Native signaling recovery ICE credential identity was not fresh".into()))}
         logx::info("RTC",&format!("Native RTC stage=fresh_offer relay_candidates={} sdp_bytes={}",offer.matches("a=candidate:").count(),offer.len()));
@@ -564,7 +611,29 @@ pub async fn run_session(
     };
 
     emit(UiEvent::Connecting("Starting WebRTC…".to_string()));
-    let mut rust_custom=is_custom_webrtc && custom_rtc_key.as_deref().is_some_and(|k|!k.trim().is_empty()) && custom_rtc_ep.as_deref().is_some_and(|e|!e.trim().to_ascii_lowercase().starts_with("http://")) && std::env::var("OPENDIVE_CUSTOM_RTC_BACKEND").ok().as_deref()!=Some("legacy-dll");
+    if cfg.rtc_backend == Some(RtcBackend::LegacyDll) {
+        #[cfg(target_os = "windows")]
+        if let Err(e) = capture::find_ffmpeg() {
+            logx::error("VIDEO", &e);
+            emit(UiEvent::Error(e.clone()));
+            shared_state.set_live_status("Error", None, None);
+            summary.error = Some(e);
+            return summary;
+        }
+    }
+    let env_backend = std::env::var("OPENDIVE_CUSTOM_RTC_BACKEND").ok();
+    let mut rust_custom = use_rust_custom_relay(
+        is_custom_webrtc,
+        custom_rtc_key.as_deref(),
+        custom_rtc_ep.as_deref(),
+        cfg.rtc_backend,
+        env_backend.as_deref(),
+    );
+    let create_direct_peer = || match cfg.rtc_backend {
+        Some(RtcBackend::Builtin) => RtcPeer::new_rust_direct(),
+        Some(RtcBackend::LegacyDll) => RtcPeer::new_legacy_dll(),
+        None => RtcPeer::new(),
+    };
     let mut native_signal=None;
     let pair=if rust_custom {
         emit(UiEvent::Connecting("Authorizing relay transport…".to_string()));
@@ -573,13 +642,13 @@ pub async fn run_session(
             Err(e)=>Err(e),
         };
         match leases{
-            Ok(leases) if leases.is_empty()=>{rust_custom=false;RtcPeer::new()}
+            Ok(leases) if leases.is_empty()=>{rust_custom=false;create_direct_peer()}
             Ok(leases)=>{
-                gather_verified_native_peer(leases,&stop_flag,&emit).await
+                gather_verified_native_peer(leases,cfg.rtc_backend,&stop_flag,&emit).await
             }
             Err(e)=>Err(e.message().to_owned()),
         }
-    }else{RtcPeer::new()};
+    }else{create_direct_peer()};
     let (rtc_raw, mut rtc_rx) = match pair {
         Ok(pair) => pair,
         Err(e) => {

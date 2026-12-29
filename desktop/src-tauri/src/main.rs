@@ -124,6 +124,7 @@ fn main() {
             commands::decide_review,
             commands::permissions,
             commands::open_permission,
+            commands::windows_media_status,
             commands::restart,
             pill_menu,
         ])

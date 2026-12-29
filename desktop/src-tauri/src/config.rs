@@ -1,6 +1,7 @@
 //! User settings of the desktop app, kept apart from the `settings.json` of the `opendive` CLI.
 
 use opendive::core::proxy::detect_proxy;
+use opendive::net::rtc::RtcBackend;
 use opendive::net::signaling::proxy_is_reachable;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -46,6 +47,7 @@ pub struct Config {
     pub reasoning: Reasoning,
     pub proxy_mode: ProxyMode,
     pub proxy_url: String,
+    pub rtc_backend: RtcBackend,
     pub require_confirmation: bool,
     pub mic_enabled: bool,
 }
@@ -59,6 +61,7 @@ impl Default for Config {
             reasoning: Reasoning::Low,
             proxy_mode: ProxyMode::Auto,
             proxy_url: String::new(),
+            rtc_backend: RtcBackend::Builtin,
             require_confirmation: true,
             mic_enabled: true,
         }
@@ -74,6 +77,7 @@ pub struct ConfigView {
     reasoning: Reasoning,
     proxy_mode: ProxyMode,
     proxy_url: String,
+    rtc_backend: RtcBackend,
     require_confirmation: bool,
 }
 
@@ -87,6 +91,8 @@ pub struct ConfigForm {
     reasoning: Reasoning,
     proxy_mode: ProxyMode,
     proxy_url: String,
+    #[serde(default)]
+    rtc_backend: Option<RtcBackend>,
     require_confirmation: bool,
 }
 
@@ -127,6 +133,7 @@ impl Config {
             reasoning: self.reasoning,
             proxy_mode: self.proxy_mode,
             proxy_url: self.proxy_url.clone(),
+            rtc_backend: self.rtc_backend,
             require_confirmation: self.require_confirmation,
         }
     }
@@ -148,6 +155,7 @@ impl Config {
             reasoning: form.reasoning,
             proxy_mode: form.proxy_mode,
             proxy_url: proxy_url.to_string(),
+            rtc_backend: form.rtc_backend.unwrap_or(self.rtc_backend),
             require_confirmation: form.require_confirmation,
             mic_enabled: self.mic_enabled,
         })
@@ -234,8 +242,23 @@ mod tests {
             reasoning: Reasoning::High,
             proxy_mode: ProxyMode::Direct,
             proxy_url: String::new(),
+            rtc_backend: None,
             require_confirmation: true,
         }
+    }
+
+    #[test]
+    fn rtc_backend_defaults_to_builtin_and_updates_from_form() {
+        let legacy: Config = serde_json::from_str(r#"{"endpoint":"https://api.coveone.dev/v1"}"#).unwrap();
+        assert_eq!(legacy.rtc_backend, RtcBackend::Builtin);
+
+        let mut next_form = form("", None);
+        next_form.rtc_backend = Some(RtcBackend::LegacyDll);
+        let updated = legacy.with(next_form).unwrap();
+        assert_eq!(updated.rtc_backend, RtcBackend::LegacyDll);
+
+        let preserved = updated.with(form("", None)).unwrap();
+        assert_eq!(preserved.rtc_backend, RtcBackend::LegacyDll);
     }
 
     #[test]

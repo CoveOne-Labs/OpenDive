@@ -7,6 +7,7 @@ use opendive::core::logx;
 use opendive::core::safety::{AuditDecision, PendingReview, ReviewBroker};
 use opendive::core::session::{self, SessionConfig, SessionHandle, UiEvent};
 use opendive::core::vfs::VfsStore;
+use opendive::net::rtc::RtcBackend;
 use opendive::ui;
 use opendive::ui::render::{play_chime, ChimeKind};
 use serde::Serialize;
@@ -179,6 +180,9 @@ impl Engine {
         }
         if let Some(why) = missing_permission() {
             return self.refuse(why);
+        }
+        if let Some(why) = missing_media_runtime(&config) {
+            return self.refuse(&why);
         }
         if let Err(e) = self.apply_settings(&config) {
             return self.refuse(&format!("Couldn’t save the engine settings: {e}"));
@@ -386,6 +390,10 @@ impl Engine {
 
 fn session_config(config: Config, prompt: String, proxy: Option<String>, captures_mic: bool) -> SessionConfig {
     let endpoint = if config.endpoint.is_empty() { DEFAULT_ENDPOINT.to_string() } else { config.endpoint };
+    #[cfg(target_os = "windows")]
+    let rtc_backend = Some(config.rtc_backend);
+    #[cfg(not(target_os = "windows"))]
+    let rtc_backend = Some(RtcBackend::Builtin);
     SessionConfig {
         prompt,
         model: config.model,
@@ -396,8 +404,36 @@ fn session_config(config: Config, prompt: String, proxy: Option<String>, capture
         lora_endpoint: Some(endpoint),
         lora_api_key: Some(config.api_key),
         interactive: true,
+        rtc_backend,
         ..Default::default()
     }
+}
+
+#[cfg(target_os = "windows")]
+fn missing_media_runtime(config: &Config) -> Option<String> {
+    if config.rtc_backend != RtcBackend::LegacyDll {
+        return None;
+    }
+    let mut missing = Vec::new();
+    if let Err(err) = opendive::net::rtc::discover_skydive_rtc_dir() {
+        missing.push(err);
+    }
+    if let Err(err) = opendive::find_ffmpeg() {
+        missing.push(err);
+    }
+    if missing.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "{} Switch Media Engine to Built-in in Settings to run without external dependencies.",
+            missing.join(" ")
+        ))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn missing_media_runtime(_config: &Config) -> Option<String> {
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -448,6 +484,7 @@ mod tests {
         assert_eq!(cfg.lora_endpoint.as_deref(), Some(DEFAULT_ENDPOINT));
         assert_eq!(cfg.lora_api_key.as_deref(), Some("sk-test"));
         assert_eq!(cfg.model, crate::config::DEFAULT_MODEL);
+        assert_eq!(cfg.rtc_backend, Some(RtcBackend::Builtin));
         assert!(cfg.interactive && !cfg.enable_mic && !cfg.debug_mode);
     }
 }

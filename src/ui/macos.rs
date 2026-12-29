@@ -298,6 +298,7 @@ impl App {
             lora_step_delay_ms: settings.lora_step_delay_ms,
             audio_file: None,
             interactive: true,
+            rtc_backend: None,
         };
 
         self.session = Some(SessionHandle {

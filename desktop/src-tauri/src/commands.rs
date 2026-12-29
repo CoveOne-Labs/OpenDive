@@ -164,6 +164,45 @@ pub async fn open_permission(id: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct DependencyStatus {
+    available: bool,
+    detail: String,
+}
+
+#[derive(Serialize)]
+pub struct WindowsMediaStatus {
+    skydive_rtc: DependencyStatus,
+    ffmpeg: DependencyStatus,
+}
+
+/// Returns Windows external media dependency status, or `None` on non-Windows platforms.
+#[tauri::command]
+pub async fn windows_media_status() -> Result<Option<WindowsMediaStatus>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        blocking(|| {
+            let skydive_rtc = match opendive::net::rtc::discover_skydive_rtc_dir() {
+                Ok(dir) => DependencyStatus {
+                    available: true,
+                    detail: dir.join("SkydiveRTC.dll").display().to_string(),
+                },
+                Err(err) => DependencyStatus { available: false, detail: err },
+            };
+            let ffmpeg = match opendive::find_ffmpeg() {
+                Ok(path) => DependencyStatus { available: true, detail: path },
+                Err(err) => DependencyStatus { available: false, detail: err },
+            };
+            Some(WindowsMediaStatus { skydive_rtc, ffmpeg })
+        })
+        .await
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(None)
+    }
+}
+
 #[tauri::command]
 pub fn restart(app: AppHandle) {
     crate::quit(&app, true);

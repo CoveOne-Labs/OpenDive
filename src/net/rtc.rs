@@ -450,6 +450,17 @@ fn windows_opus_override() -> (Option<PathBuf>, Option<String>) {
     (dll, sha256)
 }
 
+/// Selects which Windows WebRTC and H.264 media backend a session uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RtcBackend {
+    /// Built-in Rust WebRTC peer, pure-Rust Opus encoder, and system H.264 encoder with no external binaries.
+    #[default]
+    Builtin,
+    /// Official `SkydiveRTC.dll` WebRTC peer paired with `ffmpeg.exe` H.264 encoding on Windows.
+    LegacyDll,
+}
+
 pub enum RtcPeer { #[cfg(target_os = "windows")] Dll(DllRtcPeer), Rust(CompatRtcPeer) }
 impl RtcPeer{
     #[cfg(target_os = "windows")]
@@ -466,6 +477,36 @@ impl RtcPeer{
     /// SkydiveRTC.dll has no macOS build, so the in-process peer also serves the official backend (direct ICE, no relay lease).
     #[cfg(target_os = "macos")]
     pub fn new()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{CompatRtcPeer::new(RustRtcConfig{turn:None}).map(|(p,r)|(Self::Rust(p),r))}
+    /// Creates the built-in Rust WebRTC peer in direct-ICE mode without loading external DLLs.
+    #[cfg(target_os = "windows")]
+    pub fn new_rust_direct()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        CompatRtcPeer::new(RustRtcConfig{turn:None,opus_dll:None,opus_sha256:None}).map(|(p,r)|(Self::Rust(p),r))
+    }
+    /// Creates the built-in Rust WebRTC peer in direct-ICE mode.
+    #[cfg(target_os = "macos")]
+    pub fn new_rust_direct()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        CompatRtcPeer::new(RustRtcConfig{turn:None}).map(|(p,r)|(Self::Rust(p),r))
+    }
+    /// Creates the built-in Rust WebRTC peer with an authenticated TURN lease and pure-Rust Opus.
+    #[cfg(target_os = "windows")]
+    pub fn new_rust_builtin(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        CompatRtcPeer::new(RustRtcConfig{turn:Some(lease),opus_dll:None,opus_sha256:None}).map(|(p,r)|(Self::Rust(p),r))
+    }
+    /// Creates the built-in Rust WebRTC peer with an authenticated TURN lease.
+    #[cfg(target_os = "macos")]
+    pub fn new_rust_builtin(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        CompatRtcPeer::new(RustRtcConfig{turn:Some(lease)}).map(|(p,r)|(Self::Rust(p),r))
+    }
+    /// Loads `SkydiveRTC.dll` without falling back to the built-in Rust peer.
+    #[cfg(target_os = "windows")]
+    pub fn new_legacy_dll()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        DllRtcPeer::new().map(|(p,r)|(Self::Dll(p),r))
+    }
+    /// Returns an error on non-Windows platforms where `SkydiveRTC.dll` is unavailable.
+    #[cfg(not(target_os = "windows"))]
+    pub fn new_legacy_dll()->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
+        Err("SkydiveRTC.dll + ffmpeg backend is Windows only.".to_string())
+    }
     #[cfg(target_os = "windows")]
     pub fn new_rust(lease:TurnLease)->Result<(Self,mpsc::UnboundedReceiver<RtcEvent>),String>{
         let (opus_dll,opus_sha256)=windows_opus_override();
@@ -526,5 +567,14 @@ mod tests {
         assert!(is_valid_audio_sample_count(1920)); // 40ms @ 48kHz mono = 1920 i16 samples (3840 bytes)
         assert!(is_valid_audio_sample_count(9600)); // 200ms max
         assert!(!is_valid_audio_sample_count(10560));
+    }
+
+    #[test]
+    fn test_rtc_backend_serde_roundtrip() {
+        assert_eq!(RtcBackend::default(), RtcBackend::Builtin);
+        assert_eq!(serde_json::to_string(&RtcBackend::Builtin).unwrap(), "\"builtin\"");
+        assert_eq!(serde_json::to_string(&RtcBackend::LegacyDll).unwrap(), "\"legacy_dll\"");
+        assert_eq!(serde_json::from_str::<RtcBackend>("\"builtin\"").unwrap(), RtcBackend::Builtin);
+        assert_eq!(serde_json::from_str::<RtcBackend>("\"legacy_dll\"").unwrap(), RtcBackend::LegacyDll);
     }
 }

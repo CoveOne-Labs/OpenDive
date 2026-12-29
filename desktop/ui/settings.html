@@ -60,6 +60,32 @@
       </div>
     </section>
 
+    <section id="media-engine" aria-labelledby="media-engine-title" hidden>
+      <h2 id="media-engine-title">Media Engine</h2>
+      <div class="group">
+        <div class="row">
+          <span class="name" id="rtc-backend-name">Backend</span>
+          <div class="segments end" role="radiogroup" aria-labelledby="rtc-backend-name">
+            <label><input type="radio" name="rtc-backend" value="builtin" checked><span>Built-in</span></label>
+            <label><input type="radio" name="rtc-backend" value="legacy_dll"><span>SkydiveRTC.dll + ffmpeg</span></label>
+          </div>
+        </div>
+        <div class="row" id="dep-skydive-row" hidden>
+          <span class="name">SkydiveRTC.dll</span>
+          <span class="state end" id="dep-skydive-state">Checking…</span>
+        </div>
+        <div class="row" id="dep-ffmpeg-row" hidden>
+          <span class="name">ffmpeg.exe</span>
+          <span class="state end" id="dep-ffmpeg-state">Checking…</span>
+        </div>
+        <div class="row" id="dep-actions-row" hidden>
+          <span class="message" id="dep-summary" role="status"></span>
+          <button class="button end" id="recheck-deps" type="button">Recheck</button>
+        </div>
+      </div>
+      <p class="footnote" id="media-engine-footnote">Built-in mode uses Rust WebRTC, Opus, and Windows Media Foundation H.264 with no external dependencies.</p>
+    </section>
+
     <section id="permissions" aria-labelledby="permissions-title" hidden>
       <h2 id="permissions-title">Permissions</h2>
       <div class="group" id="permission-rows"></div>

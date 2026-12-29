@@ -15,6 +15,8 @@ pub mod core;
 mod input;
 mod media;
 pub mod net;
+#[cfg(target_os = "windows")]
+pub use media::capture::find_ffmpeg;
 pub mod platform;
 #[cfg(target_os = "windows")]
 pub mod ui;

@@ -307,6 +307,8 @@ h1, h2 { font-size: 1rem; font-weight: 600; }
 .message[data-level="warn"]::before { content: "! "; color: var(--orange); }
 .message[data-level="error"]::before { content: "✕ "; color: var(--red); }
 .state { color: var(--label-2); }
+.state.ok { color: var(--green); }
+.state.missing { color: var(--red-text); }
 
 .segments { display: flex; padding: 2px; border-radius: 8px; background: var(--segment-track); }
 .segments label { position: relative; }
