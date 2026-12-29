@@ -77,6 +77,22 @@ pub struct VideoTransportStats{pub rate_percent:u64,pub codec_bps:u64,pub audio_
 struct VideoCounters{audio_rr_count:AtomicU64,video_rr_count:AtomicU64,audio_fraction_lost_256:AtomicU64,video_fraction_lost_256:AtomicU64,complete_frames:AtomicU64,unsent_au_drops:AtomicU64,partial_or_uncertain_frames:AtomicU64,attempted_packets:AtomicU64,rtp_api_ok_packets:AtomicU64}
 fn frame_wire_time(bytes:usize,bps:u64)->Duration{Duration::from_secs_f64(bytes as f64*8./bps.max(1) as f64)}
 fn video_pace_bps(codec_bps:u64)->u64{codec_bps.max(250000).saturating_mul(135).saturating_div(100).max(600000)}
+/// Send rate of one access unit. A stream cut for congestion (`rate_percent` below 100) keeps the gentle pace.
+fn video_burst_bps(codec_bps:u64,rate_percent:u64)->u64{let pace=video_pace_bps(codec_bps);if rate_percent==100{pace.saturating_mul(2).min(5_400_000)}else{pace}}
+#[cfg(test)]#[test]fn a_full_rate_au_leaves_well_within_the_frame_period(){
+ for (codec,fps) in [(1_474_560u64,8u64),(2_695_680,10)]{
+  let au=(codec/8/fps) as usize;let wire=au+au.div_ceil(crate::media_rtp::RTP_PAYLOAD)*80;
+  assert!(frame_wire_time(wire,video_burst_bps(codec,100))<Duration::from_millis(600/fps));
+ }
+ assert_eq!(video_burst_bps(4_000_000,100),5_400_000);
+ assert!(frame_wire_time(300_000,video_burst_bps(2_695_680,100))<VIDEO_AU_BUDGET);
+}
+#[cfg(test)]#[test]fn only_an_uncongested_stream_bursts(){
+ for codec in [800_000u64,1_474_560,1_900_000]{
+  assert_eq!(video_burst_bps(codec,100),video_pace_bps(codec)*2);
+  for pct in RATE_PCT.into_iter().filter(|p|*p<100){assert_eq!(video_burst_bps(codec,pct),video_pace_bps(codec));}
+ }
+}
 #[cfg(test)]#[test]fn adaptive_media_real_feedback_policy_and_budget(){
  let mut p=RatePolicy::default();let now=Instant::now();assert_eq!(p.tick(now,Some(1800.),Some(0)),100);
  p.report(true,118,now);p.report(false,146,now);assert_eq!(p.tick(now,Some(1800.),Some(0)),45);
@@ -250,8 +266,8 @@ async fn video_worker(tr:Arc<TrackLocalStaticRTP>,shared:Arc<RtcShared>,mut rx:m
     // Actual AU payload plus conservative per-packet wire overhead. Decide
     // admission BEFORE committing any real RTP sequence or decoder state.
     let wire=bytes.saturating_add(n.saturating_mul(80));let codec=shared.codec_bps.load(Ordering::Acquire);
-    // Keyframes are large but infrequent. Bound their burst without increasing average encoded bitrate.
-    let bps=if j.key && codec>=1_000_000 {video_pace_bps(codec).saturating_mul(2).min(5_400_000)}else{video_pace_bps(codec)};
+    // Without congestion, burst every AU so it leaves within the frame period without increasing average encoded bitrate.
+    let bps=video_burst_bps(codec,shared.rate_percent.load(Ordering::Acquire));
     if frame_wire_time(wire,bps)>j.deadline.saturating_duration_since(Instant::now()).saturating_sub(Duration::from_millis(15)){return Err(err("full video AU exceeds current send budget"))}
     let mut next=tokio::time::Instant::now();
     for p in packets{

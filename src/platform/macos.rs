@@ -215,6 +215,7 @@ extern "C" {
     fn objc_msgSend();
     fn objc_autoreleasePoolPush() -> *mut c_void;
     fn objc_autoreleasePoolPop(pool: *mut c_void);
+    static _NSConcreteGlobalBlock: c_void;
 }
 
 extern "C" {
@@ -582,8 +583,8 @@ pub fn permissions() -> Permissions {
     }
 }
 
-/// Shows the system prompts for Screen Recording and Accessibility if they are not granted yet.
-/// The microphone prompt appears when the input device is first opened.
+/// Shows the system prompts for Screen Recording and Accessibility if not granted yet. The microphone
+/// is optional, see [`request_microphone`].
 pub fn request_permissions() {
     request_screen_recording();
     request_accessibility();
@@ -602,6 +603,63 @@ pub fn request_accessibility() {
             let options = cf_dict(&[(key.0, kCFBooleanTrue)]);
             AXIsProcessTrustedWithOptions(options.0);
         }
+    }
+}
+
+#[repr(C)]
+struct ObjCBlockDescriptor {
+    reserved: usize,
+    size: usize,
+}
+
+#[repr(C)]
+struct ObjCGlobalBlock {
+    isa: *const c_void,
+    flags: i32,
+    reserved: i32,
+    /// ObjC `BOOL` is a `signed char` on x86_64, where values other than 0 and 1 are not a valid `bool`.
+    invoke: extern "C" fn(*const ObjCGlobalBlock, i8),
+    descriptor: *const ObjCBlockDescriptor,
+}
+
+// SAFETY: `ObjCGlobalBlock` points exclusively to immutable static memory (`_NSConcreteGlobalBlock`,
+// function pointer, and static descriptor) and is never mutated.
+unsafe impl Sync for ObjCGlobalBlock {}
+
+extern "C" fn noop_microphone_completion(_block: *const ObjCGlobalBlock, _granted: i8) {}
+
+const OBJC_BLOCK_IS_GLOBAL: i32 = 1 << 28;
+
+static MIC_BLOCK_DESCRIPTOR: ObjCBlockDescriptor = ObjCBlockDescriptor {
+    reserved: 0,
+    size: std::mem::size_of::<ObjCGlobalBlock>(),
+};
+
+static MIC_REQUEST_BLOCK: ObjCGlobalBlock = ObjCGlobalBlock {
+    isa: &raw const _NSConcreteGlobalBlock,
+    flags: OBJC_BLOCK_IS_GLOBAL,
+    reserved: 0,
+    invoke: noop_microphone_completion,
+    descriptor: &raw const MIC_BLOCK_DESCRIPTOR,
+};
+
+/// Triggers the macOS Microphone permission prompt if authorization has not been determined yet.
+pub fn request_microphone() {
+    if microphone_permission() != MicPermission::NotDetermined {
+        return;
+    }
+    let media = cfstr("soun");
+    // SAFETY: `AVCaptureDevice` is linked via `AVFoundation`, `media.0` is a valid CFString
+    // matching `AVMediaTypeAudio`, and `MIC_REQUEST_BLOCK` is a valid static global ObjC block.
+    unsafe {
+        let _pool = AutoreleasePool::new();
+        msg!(
+            (),
+            objc_getClass(c"AVCaptureDevice".as_ptr()),
+            c"requestAccessForMediaType:completionHandler:",
+            CFTypeRef: media.0,
+            *const ObjCGlobalBlock: &raw const MIC_REQUEST_BLOCK
+        );
     }
 }
 
@@ -1240,5 +1298,19 @@ mod tests {
         assert!(primary_dpi() >= 96);
         let p = to_points((w, h));
         assert!((p.x * main_scale() - w as f64).abs() < 1e-6);
+    }
+
+    #[test]
+    fn microphone_permission_block_abi_matches_objc() {
+        assert_eq!(std::mem::size_of::<ObjCGlobalBlock>(), 32);
+        assert_eq!(MIC_BLOCK_DESCRIPTOR.size, std::mem::size_of::<ObjCGlobalBlock>());
+        assert_eq!(MIC_REQUEST_BLOCK.flags, OBJC_BLOCK_IS_GLOBAL);
+        let invoke: extern "C" fn(*const ObjCGlobalBlock, i8) = MIC_REQUEST_BLOCK.invoke;
+        for granted in [0, 1, -1] {
+            invoke(&MIC_REQUEST_BLOCK, granted);
+        }
+        if microphone_permission() != MicPermission::NotDetermined {
+            request_microphone();
+        }
     }
 }

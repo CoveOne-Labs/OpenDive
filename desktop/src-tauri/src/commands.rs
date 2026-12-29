@@ -150,7 +150,10 @@ pub async fn open_permission(id: String) -> Result<(), String> {
                 mac::request_accessibility();
                 "Privacy_Accessibility"
             }
-            "microphone" => "Privacy_Microphone",
+            "microphone" => {
+                mac::request_microphone();
+                "Privacy_Microphone"
+            }
             _ => return Err("Unknown permission".to_string()),
         };
         let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");

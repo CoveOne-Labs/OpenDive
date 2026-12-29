@@ -264,6 +264,10 @@ h1, h2 { font-size: 1rem; font-weight: 600; }
 .mic .off, .mic[aria-pressed="false"] .on { display: none; }
 .mic[aria-pressed="false"] .off { display: block; }
 .mic[aria-pressed="false"] { color: var(--red); }
+.mic[data-active="true"] {
+  color: var(--green);
+  box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 3px) rgba(48, 209, 88, calc(.18 + var(--mic-level, 0) * .32));
+}
 
 .notice {
   display: flex;

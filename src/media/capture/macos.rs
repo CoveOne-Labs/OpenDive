@@ -10,7 +10,7 @@ use std::ffi::c_void;
 /// `kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little`: bytes are B, G, R, unused.
 const BGRX: u32 = 6 | 2 << 12;
 const INTERPOLATION_NONE: i32 = 1;
-const INTERPOLATION_MEDIUM: i32 = 4;
+const INTERPOLATION_HIGH: i32 = 3;
 const WINDOW_LIST_INCLUDING_WINDOW: u32 = 1 << 3;
 const WINDOW_IMAGE_BOUNDS_IGNORE_FRAMING: u32 = 1;
 const WINDOW_IMAGE_BEST_RESOLUTION: u32 = 1 << 3;
@@ -157,7 +157,7 @@ impl Capturer {
         let space = Cf::own(unsafe { CGColorSpaceCreateWithName(cfstr("kCGColorSpaceSRGB").as_ptr()) })
             .ok_or("sRGB color space unavailable")?;
         let quality =
-            if (src_w, src_h) == (dst_w, dst_h) { INTERPOLATION_NONE } else { INTERPOLATION_MEDIUM };
+            if (src_w, src_h) == (dst_w, dst_h) { INTERPOLATION_NONE } else { INTERPOLATION_HIGH };
         let canvas = Canvas::new(dst_w, dst_h, &space, quality)?;
         let stride = (dst_w as usize * 3).div_ceil(4) * 4;
         Ok(Self {

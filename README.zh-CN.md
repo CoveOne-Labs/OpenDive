@@ -293,7 +293,9 @@ cd desktop && npm install && npm run build
 --prompt <TEXT>            初始任务指令
 --model <MODEL>            覆盖模型名称（默认读取面板配置: sd-fast）
 --reasoning <LEVEL>        推理强度 low | medium | high（默认: low）
---fps <N>                  推流帧率 1..30（默认: 8）
+--fps <N>                  推流帧率 1..30（默认: 10）
+--width <PX>               推流宽度，最大 1920（默认: 按画面比例自动适配）
+--height <PX>              推流高度，最大 1080（只指定一边时保持原比例）
 --window-title <TITLE>     绑定指定 Win32 窗口（PrintWindow 模式）
 --proof-file <PATH>        监测到 JSON 中 verified=true 时自动收尾
 --save-frame <PATH.png>    保存结束时的最后一帧截图

@@ -25,6 +25,9 @@ function render(next) {
   $("session").classList.toggle("running", running());
   $("mic").setAttribute("aria-pressed", status.mic);
   $("mic").title = status.mic ? "Mute microphone" : "Unmute microphone";
+  if (!running() || !status.mic) {
+    setMicLevel(0);
+  }
 
   if (status.notice) {
     $("notice").dataset.kind = status.notice.kind;
@@ -69,6 +72,13 @@ document.addEventListener("contextmenu", (e) => {
   invoke("pill_menu");
 });
 
+function setMicLevel(raw) {
+  const level = running() && status.mic ? Math.max(0, Math.min(1, Number(raw) || 0)) : 0;
+  $("mic").style.setProperty("--mic-level", level.toFixed(2));
+  $("mic").dataset.active = level >= 0.06 ? "true" : "false";
+}
+
 document.documentElement.classList.toggle("windows", navigator.userAgent.includes("Windows"));
 await listen("status", (e) => render(e.payload));
+await listen("mic-level", (e) => setMicLevel(e.payload));
 render(await invoke("status"));

@@ -12,8 +12,8 @@ use std::thread::{self,JoinHandle};
 use std::time::{Duration,Instant};
 use uuid::Uuid;
 
-const MAX_RECORDS:usize=80; // bounded approximately 10s at 8fps, never a context-age gate
-const MAX_BYTES:usize=256*1024*1024;
+const MAX_RECORDS:usize=100; // bounded approximately 10s at 10fps, never a context-age gate
+const MAX_BYTES:usize=256*1024*1024; // beyond this the oldest records keep their reference, not their pixels
 const OBS_WAIT:Duration=Duration::from_millis(1350); // target verification acquisition, not history lifetime
 #[cfg(target_os="windows")] #[repr(C)]
 struct GuiThreadInfo{cb_size:u32,flags:u32,active:w::HWND,focus:w::HWND,capture:w::HWND,menu_owner:w::HWND,move_size:w::HWND,caret:w::HWND,caret_rect:w::RECT}
@@ -136,6 +136,18 @@ impl TerminalLedger{
  fn exact(&self,ref_:&FrameRef)->Option<TerminalStamp>{self.0.iter().find(|r|r.reference==*ref_).cloned()}
 }
 struct Shared{scope:Option<Scope>,next_epoch:u64,local:Option<LocalFrame>,records:VecDeque<Record>,terminal:TerminalLedger,bytes:usize,invalidated:bool,action_floor:Option<Instant>}
+impl Shared{
+ fn new()->Self{Self{scope:None,next_epoch:0,local:None,records:VecDeque::new(),terminal:TerminalLedger::default(),bytes:0,invalidated:false,action_floor:None}}
+ fn push_record(&mut self,record:Record,max_bytes:usize)->bool{
+  let need=record.local.raw.len();if need>max_bytes{return false}
+  while self.records.len()>=MAX_RECORDS{if let Some(old)=self.records.pop_front(){self.bytes-=old.local.raw.len();}}
+  for old in &mut self.records{
+   if self.bytes+need<=max_bytes{break}
+   self.bytes-=std::mem::take(&mut old.local.raw).len();
+  }
+  self.bytes+=need;self.records.push_back(record);true
+ }
+}
 pub(crate) struct FrameAuthority{
  sid:String,target:Option<usize>,initial:Source,fw:i32,fh:i32,origin:Instant,
  state:Mutex<Shared>,cv:Condvar,stop:AtomicBool,pending:Mutex<Option<FrameRef>>,pending_cv:Condvar,coalesced:std::sync::atomic::AtomicU64,thread:Mutex<Option<JoinHandle<()>>>,
@@ -144,7 +156,7 @@ impl FrameAuthority{
  pub fn new(rtc:Arc<RtcPeer>,sid:String,target:Option<usize>,fw:i32,fh:i32)->Option<Arc<Self>>{
   let initial=source_now(target)?;
   let a=Arc::new(Self{sid,target,initial,fw,fh,origin:Instant::now(),
-   state:Mutex::new(Shared{scope:None,next_epoch:0,local:None,records:VecDeque::new(),terminal:TerminalLedger::default(),bytes:0,invalidated:false,action_floor:None}),
+   state:Mutex::new(Shared::new()),
    cv:Condvar::new(),stop:AtomicBool::new(false),pending:Mutex::new(None),pending_cv:Condvar::new(),coalesced:std::sync::atomic::AtomicU64::new(0),thread:Mutex::new(None)});
   let weak=Arc::downgrade(&a);
   let handle=thread::spawn(move||loop{
@@ -193,13 +205,7 @@ impl FrameAuthority{
   let r=FrameRef{session_id:self.sid.clone(),stream_epoch:1,frame_seq:seq,rtp_timestamp:rtp,
    capture_mono_ms:cap.saturating_duration_since(self.origin).as_millis() as u64,push_mono_ms:push.saturating_duration_since(self.origin).as_millis() as u64,
    capture_ntp_ms:wall,geometry:view.scope.geometry.clone()};
-  if let Ok(mut st)=self.state.lock(){
-   while st.records.len()>=MAX_RECORDS||st.bytes.saturating_add(raw.len())>MAX_BYTES{
-    let Some(old)=st.records.pop_front()else{return None};st.bytes-=old.local.raw.len();
-   }
-   st.bytes+=raw.len();
-   st.records.push_back(Record{reference:r.clone(),local:LocalFrame{view,raw,cursor,captured:cap},announced:false});
-  }else{return None}
+  if !self.state.lock().ok()?.push_record(Record{reference:r.clone(),local:LocalFrame{view,raw,cursor,captured:cap},announced:false},MAX_BYTES){return None}
   // Only the newest unsent observation is pending. Replaced frames remain local-only
   // (never announced) and therefore cannot confer action/ROI/terminal authority.
   {let mut p=self.pending.lock().ok()?;if p.replace(r.clone()).is_some(){self.coalesced.fetch_add(1,Ordering::Relaxed);}}
@@ -265,7 +271,7 @@ impl FrameAuthority{
   let Some(f)=self.fresh_local(r,&cancel)else{crate::core::logx::warn("TARGET","fresh local capture missing or interrupted");return false};
   if f.view.root_at(p.screen)!=Some(p.root.as_ref())||!self.geometry_current(r)||cancel(){crate::core::logx::warn("TARGET","new window or geometry changed");return false}
   // Animation and hover change pixels even while the same window owns the point.
-  if !patch_equal(&r.local,&f,p.frame){crate::core::logx::info("TARGET","animated region; same target window")}
+  if !r.local.raw.is_empty()&&!patch_equal(&r.local,&f,p.frame){crate::core::logx::info("TARGET","animated region; same target window")}
   true
  }
  pub fn invalidate_action_references(&self){if let Ok(mut st)=self.state.lock(){st.action_floor=Some(Instant::now());}}
@@ -345,6 +351,15 @@ mod tests{
   let mut wrong=r.clone();wrong.rtp_timestamp+=1;assert!(l.exact(&wrong).is_none());
   wrong=r.clone();wrong.geometry.epoch+=1;assert!(l.exact(&wrong).is_none());
   wrong=r.clone();wrong.session_id="else".into();assert!(l.exact(&wrong).is_none());
+ }
+ #[test]fn byte_budget_drops_old_pixels_but_keeps_their_references(){
+  let mut st=Shared::new();
+  let rec=|seq:u64|{let x=local(vec![0;1000],None);Record{reference:FrameRef{session_id:"s".into(),stream_epoch:1,frame_seq:seq,rtp_timestamp:1,capture_mono_ms:1,push_mono_ms:2,capture_ntp_ms:3,geometry:x.view.scope.geometry.clone()},local:x,announced:true}};
+  for seq in 0..MAX_RECORDS as u64+5{assert!(st.push_record(rec(seq),3500));assert!(st.bytes<=3500);}
+  assert_eq!(st.records.len(),MAX_RECORDS);assert_eq!(st.records[0].reference.frame_seq,5);
+  assert_eq!(st.records.iter().filter(|r|!r.local.raw.is_empty()).count(),3);
+  assert_eq!(st.bytes,st.records.iter().map(|r|r.local.raw.len()).sum::<usize>());
+  assert!(!st.push_record(rec(999),999));
  }
  #[test]fn exact_target_patch_not_global_difference(){
   let a=local(vec![50;64*64*3],None);let mut b=vec![50;64*64*3];b[..64*3*8].fill(255);

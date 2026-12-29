@@ -21,6 +21,9 @@ use tokio::sync::mpsc;
 
 /// How long a stopping session gets to release held input and close its connection.
 const STOP_LIMIT: Duration = Duration::from_secs(4);
+const MIC_METER_INTERVAL: Duration = Duration::from_millis(100);
+const MIC_DENIED_NOTICE: &str =
+    "Microphone permission is denied. Allow Microphone in Settings to use voice input.";
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,15 +190,23 @@ impl Engine {
         if let Err(e) = self.apply_settings(&config) {
             return self.refuse(&format!("Couldn’t save the engine settings: {e}"));
         }
+        let captures_mic = config.mic_enabled || microphone_granted();
+        if captures_mic {
+            request_microphone_if_needed();
+        }
+        let mut mic_prompt_pending = !microphone_granted() && !microphone_denied();
+        let mic_warning = (config.mic_enabled && microphone_denied()).then(|| Notice {
+            kind: "warn",
+            text: MIC_DENIED_NOTICE.to_string(),
+        });
         play_chime(ChimeKind::Start, true);
         self.shared.reviews.clear_session_bypasses();
         self.update(|s| {
             s.phase = Phase::Connecting;
             s.detail = String::new();
-            s.notice = None;
+            s.notice = mic_warning;
         });
 
-        let captures_mic = config.mic_enabled || microphone_granted();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
         let (ui_tx, mut ui_rx) = mpsc::unbounded_channel();
@@ -212,22 +223,56 @@ impl Engine {
             let routed = config.clone();
             let proxy = async_runtime::spawn_blocking(move || routed.proxy_override()).await.ok().flatten();
             if !stop.load(Ordering::Relaxed) {
-                let run = session::run_session(
-                    session_config(config, prompt, proxy, captures_mic),
-                    engine.shared.clone(),
-                    stop,
-                    engine.mic_enabled.clone(),
-                    engine.mic_level.clone(),
-                    steer_rx,
-                    ui_tx,
-                );
+                let meter_done = Arc::new(AtomicBool::new(false));
+                let run_done = meter_done.clone();
+                let run = async {
+                    let _ = session::run_session(
+                        session_config(config, prompt, proxy, captures_mic),
+                        engine.shared.clone(),
+                        stop.clone(),
+                        engine.mic_enabled.clone(),
+                        engine.mic_level.clone(),
+                        steer_rx,
+                        ui_tx,
+                    )
+                    .await;
+                    run_done.store(true, Ordering::Release);
+                };
                 let report = async {
                     while let Some(event) = ui_rx.recv().await {
                         engine.on_event(id, event);
                     }
                 };
-                tokio::join!(run, report);
+                let meter = async {
+                    let mut last_level = 0.0f32;
+                    while !stop.load(Ordering::Acquire) && !meter_done.load(Ordering::Acquire) {
+                        if mic_prompt_pending
+                            && mic_prompt_denied(&mut mic_prompt_pending, microphone_granted(), microphone_denied())
+                            && engine.mic_enabled.load(Ordering::Relaxed)
+                        {
+                            engine.notify("warn", MIC_DENIED_NOTICE);
+                        }
+                        let raw = if engine.mic_enabled.load(Ordering::Relaxed)
+                            && engine.is_live(id)
+                        {
+                            f32::from_bits(engine.mic_level.load(Ordering::Relaxed))
+                        } else {
+                            0.0
+                        };
+                        let level = quantize_mic_level(raw);
+                        if (level - last_level).abs() >= 0.02 {
+                            last_level = level;
+                            engine.emit_mic_level(level);
+                        }
+                        tokio::time::sleep(MIC_METER_INTERVAL).await;
+                    }
+                    if last_level != 0.0 {
+                        engine.emit_mic_level(0.0);
+                    }
+                };
+                tokio::join!(run, report, meter);
             }
+            engine.emit_mic_level(0.0);
             engine.ended(id, Phase::Idle, None);
         });
         sessions.current = Some(Session { id, handle: SessionHandle { stop_flag, steer_tx }, task, captures_mic });
@@ -270,6 +315,7 @@ impl Engine {
         }
         self.shared.reviews.cancel_all("session_stopped");
         ui::overlay::overlay().set_confirm_ring(None);
+        self.emit_mic_level(0.0);
         self.update(|s| {
             s.phase = Phase::Idle;
             s.detail = String::new();
@@ -293,12 +339,30 @@ impl Engine {
         let on = !self.mic_enabled.load(Ordering::Relaxed);
         self.set_config(Config { mic_enabled: on, ..self.config() })?;
         self.mic_enabled.store(on, Ordering::Relaxed);
+        if !on {
+            self.emit_mic_level(0.0);
+        }
         self.update(|s| s.mic = on);
+        if on {
+            request_microphone_if_needed();
+            if microphone_denied() {
+                self.notify("warn", MIC_DENIED_NOTICE);
+                return Ok(());
+            }
+        }
         let captured = self.sessions.lock().unwrap().current.as_ref().is_none_or(|s| s.captures_mic);
         if on && !captured {
             self.notify("info", "The microphone turns on with the next session.");
         }
         Ok(())
+    }
+
+    fn emit_mic_level(&self, level: f32) {
+        let _ = self.app.emit_to("pill", "mic-level", level);
+    }
+
+    fn is_live(&self, id: u64) -> bool {
+        self.is_current(id) && self.status.lock().unwrap().phase == Phase::Live
     }
 
     fn is_current(&self, id: u64) -> bool {
@@ -464,6 +528,40 @@ fn microphone_granted() -> bool {
     true
 }
 
+#[cfg(target_os = "macos")]
+fn microphone_denied() -> bool {
+    use opendive::platform::macos::{microphone_permission, MicPermission};
+    matches!(microphone_permission(), MicPermission::Denied)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn microphone_denied() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn request_microphone_if_needed() {
+    opendive::platform::macos::request_microphone();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn request_microphone_if_needed() {}
+
+/// Whether the user answered the pending permission prompt with a denial. Either answer settles it.
+fn mic_prompt_denied(pending: &mut bool, granted: bool, denied: bool) -> bool {
+    let was_pending = *pending;
+    *pending = was_pending && !granted && !denied;
+    was_pending && denied
+}
+
+fn quantize_mic_level(raw: f32) -> f32 {
+    if !raw.is_finite() || raw <= 0.01 {
+        0.0
+    } else {
+        (raw.clamp(0.0, 1.0) * 50.0).round() / 50.0
+    }
+}
+
 /// Creates the private directory and starts the log in it.
 pub fn prepare_dir() -> std::io::Result<PathBuf> {
     let dir = config::desktop_dir();
@@ -486,5 +584,26 @@ mod tests {
         assert_eq!(cfg.model, crate::config::DEFAULT_MODEL);
         assert_eq!(cfg.rtc_backend, Some(RtcBackend::Builtin));
         assert!(cfg.interactive && !cfg.enable_mic && !cfg.debug_mode);
+    }
+
+    #[test]
+    fn mic_denial_is_reported_once_per_prompt() {
+        let mut pending = true;
+        assert!(!mic_prompt_denied(&mut pending, false, false));
+        assert!(mic_prompt_denied(&mut pending, false, true));
+        assert!(!mic_prompt_denied(&mut pending, false, true));
+
+        let mut pending = true;
+        assert!(!mic_prompt_denied(&mut pending, true, false));
+        assert!(!pending);
+    }
+
+    #[test]
+    fn mic_level_quantization_clamps_and_zeroes_noise() {
+        assert_eq!(quantize_mic_level(f32::NAN), 0.0);
+        assert_eq!(quantize_mic_level(-0.5), 0.0);
+        assert_eq!(quantize_mic_level(0.01), 0.0);
+        assert_eq!(quantize_mic_level(0.25), 0.26);
+        assert_eq!(quantize_mic_level(1.8), 1.0);
     }
 }

@@ -293,7 +293,9 @@ Common flags:
 --prompt <TEXT>            Initial task prompt
 --model <MODEL>            Override model name (default from panel config: sd-fast)
 --reasoning <LEVEL>        Reasoning effort: low | medium | high (default: low)
---fps <N>                  Video streaming FPS 1..30 (default: 8)
+--fps <N>                  Video streaming FPS 1..30 (default: 10)
+--width <PX>               Video width, up to 1920 (default: fitted to the source)
+--height <PX>              Video height, up to 1080 (one side alone keeps the aspect ratio)
 --window-title <TITLE>     Bind to a specific Win32 window (PrintWindow capture mode)
 --proof-file <PATH>        Auto-stop once this JSON file reports verified=true
 --save-frame <PATH.png>    Save the final captured frame on exit

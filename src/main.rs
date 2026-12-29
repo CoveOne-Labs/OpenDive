@@ -20,6 +20,8 @@ struct CliArgs {
     model: Option<String>,
     reasoning: Option<String>,
     fps: Option<u32>,
+    width: Option<i32>,
+    height: Option<i32>,
     window_title: Option<String>,
     proof_file: Option<String>,
     save_frame: Option<String>,
@@ -131,6 +133,18 @@ fn parse_args() -> CliArgs {
                     i += 1;
                 }
             }
+            "--width" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.width = v.parse::<i32>().ok().filter(|v| *v > 0);
+                    i += 1;
+                }
+            }
+            "--height" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.height = v.parse::<i32>().ok().filter(|v| *v > 0);
+                    i += 1;
+                }
+            }
             "--window-title" => {
                 if let Some(v) = args.get(i + 1) {
                     a.window_title = Some(v.clone());
@@ -220,6 +234,8 @@ fn print_help() {
            --model <MODEL>            Override model name (default from panel settings: sd-fast)\n\
            --reasoning <LEVEL>        low | medium | high\n\
            --fps <N>                  Video stream frame rate (1..30)\n\
+           --width <PX>               Video width, up to 1920 (default: fitted to the source)\n\
+           --height <PX>              Video height, up to 1080 (one side alone keeps the aspect ratio)\n\
            --window-title <TITLE>     Target a specific {}\n\
            --proof-file <PATH>        Stop after JSON file contains verified=true\n\
            --save-frame <PATH.png>    Save final captured frame PNG\n\
@@ -301,6 +317,8 @@ fn main() {
             model: args.model,
             reasoning: args.reasoning,
             fps: args.fps.map(|f| f.clamp(1, 30)),
+            width: args.width,
+            height: args.height,
             force_no_mic: args.no_mic,
             initial_prompt: args.prompt,
             window_title: args.window_title,
@@ -369,8 +387,8 @@ fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
         model: args.model.unwrap_or(settings.model),
         reasoning: args.reasoning.unwrap_or(settings.reasoning),
         fps: args.fps.unwrap_or(settings.fps).clamp(1, 30),
-        width: 1280,
-        height: 720,
+        width: args.width,
+        height: args.height,
         window_title: args.window_title,
         proof_file: args.proof_file,
         save_frame: args.save_frame,

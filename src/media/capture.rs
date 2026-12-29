@@ -109,6 +109,28 @@ pub struct ScreenGeometry {
     pub height: i32,
 }
 
+/// Largest frame the Media Foundation and VideoToolbox encoders are opened with.
+const MAX_STREAM_SIZE: (i32, i32) = (1920, 1080);
+/// Pixel budget of an automatically sized stream: 1440x936 on a 2560x1664 display.
+const AUTO_STREAM_PIXELS: f64 = 1_347_840.0;
+
+/// Frame size for streaming a `src` sized source: within the encoder limits and with the source's
+/// aspect ratio. The height is even. The width is a multiple of 4, so 4-byte aligned BGR24 rows carry
+/// no padding, which the encoders reject. A single requested side keeps the ratio too; only both together override it.
+pub fn stream_size(src: (i32, i32), width: Option<i32>, height: Option<i32>) -> (i32, i32) {
+    let (max_w, max_h) = MAX_STREAM_SIZE;
+    let fit = |v: f64, step: i32, max: i32| ((v / step as f64).round() as i32).saturating_mul(step).clamp(16, max);
+    let (w, h) = (src.0.max(1) as f64, src.1.max(1) as f64);
+    let wanted = match (width, height) {
+        (Some(w), Some(h)) => return (fit(w as f64, 4, max_w), fit(h as f64, 2, max_h)),
+        (Some(width), None) => width as f64 / w,
+        (None, Some(height)) => height as f64 / h,
+        (None, None) => (AUTO_STREAM_PIXELS / (w * h)).sqrt().min(1.0),
+    };
+    let scale = wanted.min(max_w as f64 / w).min(max_h as f64 / h);
+    (fit(w * scale, 4, max_w), fit(h * scale, 2, max_h))
+}
+
 #[cfg(target_os = "windows")]
 pub fn primary_monitor_geometry() -> ScreenGeometry {
     unsafe {
@@ -1093,8 +1115,6 @@ impl CapturePipeline {
                 "libx264",
                 "-profile:v",
                 "baseline",
-                "-level",
-                "3.1",
                 "-pix_fmt",
                 "yuv420p",
                 "-g",
@@ -1774,6 +1794,62 @@ fn adler32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_size_fits_the_source_without_distorting_it() {
+        for (src, want) in [
+            ((2560, 1664), (1440, 936)),
+            ((1920, 1080), (1548, 870)),
+            ((2560, 1440), (1548, 870)),
+            ((3440, 1440), (1796, 752)),
+            ((5120, 1440), (1920, 540)),
+            ((1080, 1920), (608, 1080)),
+            ((800, 600), (800, 600)),
+        ] {
+            let (w, h) = stream_size(src, None, None);
+            assert_eq!((w, h), want, "{src:?}");
+            assert_eq!((w % 4, h % 2), (0, 0));
+            let skew = (w as f64 / h as f64) / (src.0 as f64 / src.1 as f64) - 1.0;
+            assert!(skew.abs() < 0.003, "{src:?} -> {w}x{h} is off by {skew}");
+        }
+    }
+
+    #[test]
+    fn stream_size_stays_inside_the_encoder_limits() {
+        for w in (1..8000).step_by(373) {
+            for h in (1..8000).step_by(311) {
+                let (sw, sh) = stream_size((w, h), None, None);
+                assert!((16..=1920).contains(&sw) && (16..=1080).contains(&sh), "{w}x{h}");
+                assert!(sw % 4 == 0 && sh % 2 == 0, "{w}x{h}");
+            }
+        }
+        assert_eq!(stream_size((0, 0), None, None), (16, 16));
+    }
+
+    #[test]
+    fn stream_size_leaves_no_padding_in_bgr24_rows() {
+        for src in [
+            (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1440, 900), (1536, 864), (1600, 900),
+            (1680, 1050), (1920, 1080), (1920, 1200), (2256, 1504), (2560, 1080), (2560, 1440),
+            (2560, 1600), (2880, 1800), (3440, 1440), (3840, 2160), (5120, 1440), (1080, 1920),
+        ] {
+            for (width, height) in [(None, None), (Some(1366), None), (None, Some(768)), (Some(1366), Some(768))] {
+                let (w, h) = stream_size(src, width, height);
+                assert_eq!((w % 4, h % 2), (0, 0), "{src:?} -> {w}x{h}");
+                assert_eq!((w * 3 + 3) / 4 * 4, w * 3, "{src:?} -> {w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn stream_size_honours_explicit_sides() {
+        let retina = (2560, 1664);
+        assert_eq!(stream_size(retina, Some(1280), Some(720)), (1280, 720));
+        assert_eq!(stream_size(retina, Some(1281), Some(i32::MAX)), (1280, 1080));
+        assert_eq!(stream_size(retina, Some(1280), None), (1280, 832));
+        assert_eq!(stream_size(retina, None, Some(832)), (1280, 832));
+        assert_eq!(stream_size(retina, Some(1920), None), (1660, 1080));
+    }
 
     #[test]
     fn test_split_idr_and_pframe() {

@@ -143,30 +143,36 @@ fn mouse_event(kind: u32, at: (i32, i32), button: u32, st: &State) -> Option<Cf>
     Some(ev)
 }
 
-/// Moves the pointer (as a drag while a button is held) and waits for the cursor to arrive.
-pub fn move_to(at: (i32, i32)) -> bool {
-    let from = mac::cursor_pos().unwrap_or(at);
+/// Pointer motion from `from` to `at`: a drag while a button is held, a plain move otherwise.
+fn motion_event(from: (i32, i32), at: (i32, i32), st: &State) -> Option<Cf> {
+    let (kind, button) = match st.button {
+        None => (kCGEventMouseMoved, 0),
+        Some(0) => (kCGEventLeftMouseDragged, 0),
+        Some(1) => (kCGEventRightMouseDragged, 1),
+        Some(b) => (kCGEventOtherMouseDragged, b),
+    };
+    let ev = mouse_event(kind, at, button, st)?;
+    // Games and canvases read the deltas, which are zero unless set. Rounding the positions
+    // instead of their difference keeps the deltas of a path adding up to its length.
+    let (a, b) = (mac::to_points(from), mac::to_points(at));
+    unsafe {
+        CGEventSetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaX, (b.x.round() - a.x.round()) as i64);
+        CGEventSetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaY, (b.y.round() - a.y.round()) as i64);
+    }
+    Some(ev)
+}
+
+/// Moves the pointer. With `settle` it also waits for the cursor to arrive.
+pub fn move_to(from: (i32, i32), at: (i32, i32), settle: bool) -> bool {
     {
         let Ok(st) = STATE.lock() else { return false };
-        let (kind, button) = match st.button {
-            None => (kCGEventMouseMoved, 0),
-            Some(0) => (kCGEventLeftMouseDragged, 0),
-            Some(1) => (kCGEventRightMouseDragged, 1),
-            Some(b) => (kCGEventOtherMouseDragged, b),
-        };
-        let Some(ev) = mouse_event(kind, at, button, &st) else { return false };
-        // Games and canvases read the deltas, which are zero unless set.
-        let (a, b) = (mac::to_points(from), mac::to_points(at));
-        unsafe {
-            CGEventSetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaX, (b.x - a.x).round() as i64);
-            CGEventSetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaY, (b.y - a.y).round() as i64);
-        }
+        let Some(ev) = motion_event(from, at, &st) else { return false };
         if !post(&ev) {
             return false;
         }
     }
     let deadline = Instant::now() + Duration::from_millis(40);
-    while Instant::now() < deadline {
+    while settle && Instant::now() < deadline {
         if mac::cursor_pos().is_some_and(|p| (p.0 - at.0).abs() <= 2 && (p.1 - at.1).abs() <= 2) {
             return true;
         }
@@ -396,6 +402,23 @@ mod tests {
         assert_eq!(next_click(Some(first), 1, (100, 100), soon).count, 1);
         assert_eq!(next_click(Some(first), 0, (160, 100), soon).count, 1);
         assert_eq!(next_click(Some(first), 0, (100, 100), t + Duration::from_secs(1)).count, 1);
+    }
+
+    #[test]
+    fn drag_deltas_add_up_to_the_path() {
+        let st = State { modifiers: Vec::new(), button: Some(0), click: None };
+        let (mut from, mut sum) = ((101, 57), 0);
+        for x in (104..=201).step_by(3) {
+            let ev = motion_event(from, (x, 57), &st).unwrap();
+            unsafe {
+                assert_eq!(CGEventGetType(ev.as_ptr()), kCGEventLeftMouseDragged);
+                sum += CGEventGetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaX);
+                assert_eq!(CGEventGetIntegerValueField(ev.as_ptr(), kCGMouseEventDeltaY), 0);
+            }
+            from = (x, 57);
+        }
+        let points = |x| mac::to_points((x, 57)).x.round() as i64;
+        assert_eq!(sum, points(from.0) - points(101));
     }
 
     #[test]

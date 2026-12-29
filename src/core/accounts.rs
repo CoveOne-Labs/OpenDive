@@ -69,7 +69,7 @@ impl Default for AppSettings {
         Self {
             model: "sd-fast".to_string(),
             reasoning: "low".to_string(),
-            fps: 8,
+            fps: 10,
             enable_mic: true,
             strategy: "failover".to_string(),
             active_account_id: None,

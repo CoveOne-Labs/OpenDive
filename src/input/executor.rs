@@ -2,7 +2,7 @@
 //! 100% aligned with official `Skydive.exe` (`DesktopPointer.swift`, `DesktopKeyboardWindows.swift`,
 //! `DesktopCommandRunner.swift`, `DisplayFrameFence.swift`, `ClickPacing.swift`):
 //! - 125 Hz (`8 ms`) dual-curve pointer physics: critically-damped spring (`omega=7`) for free moves
-//!   and cubic Hermite smoothstep (`3t^2 - 2t^3`) for stateful/path drags with optional `speed`.
+//!   and constant velocity for stateful/path drags with optional `speed`.
 //! - Both `path` / `points` / `from`+`to` multi-waypoint drags AND stateful `drag` -> `move` -> `release`.
 //! - Idempotent `maximize` / `minimize` / `restore` (`IsZoomed` / `IsIconic` + `WM_SYSCOMMAND` fallback).
 //! - truthful pointer commit and cancellation; OS rejection never triggers an alternate implicit click.
@@ -57,6 +57,8 @@ const LN_7: f64 = 1.945_910_149_055_313_2;
 const SPRING_NORM: f64 = 0.992_704_944_275_563_9; // 1 - 8 * exp(-7)
 const BALANCED_RATE_PT_PER_S: f64 = 5200.0;
 const DEFAULT_GAME_DRAG_SPEED_PT_PER_S: f64 = 2600.0;
+/// How far the cursor may be from where OpenDive put it before the user counts as having moved it.
+const TAKEOVER_THRESHOLD_PX: f64 = 135.0;
 
 /// RAII guard that makes OpenDive's own topmost floating pill + edit window `WS_EX_TRANSPARENT`
 /// click-through for the entire duration of synthetic desktop operations so `WindowFromPoint`
@@ -91,6 +93,60 @@ struct PointerTestHooks {
  trace:std::cell::RefCell<Vec<&'static str>>, moves:usize,
  cancel_after_movecount:Option<usize>,cancel_after_down:bool,cancel_after_up:bool,
  fail_up:bool,fail_move:bool,target_changed:bool,scroll_cancel_after_first:bool,
+ drag_path:Vec<(i32,i32)>,cursor:Option<(i32,i32)>,
+}
+
+fn distance_to_segment(p:(i32,i32),a:(i32,i32),b:(i32,i32))->f64{
+    let(px,py)=((p.0-a.0) as f64,(p.1-a.1) as f64);
+    let(dx,dy)=((b.0-a.0) as f64,(b.1-a.1) as f64);
+    let len2=dx*dx+dy*dy;
+    let t=if len2>0.0{((px*dx+py*dy)/len2).clamp(0.0,1.0)}else{0.0};
+    (px-t*dx).hypot(py-t*dy)
+}
+
+/// How far `p` trails behind `b` along the direction from `a` to `b`. Negative when it is ahead.
+fn lag_behind(p:(i32,i32),a:(i32,i32),b:(i32,i32))->f64{
+    let(dx,dy)=((b.0-a.0) as f64,(b.1-a.1) as f64);
+    let len=dx.hypot(dy);
+    if len>0.0{((b.0-p.0) as f64*dx+(b.1-p.1) as f64*dy)/len}else{0.0}
+}
+
+/// Evenly spaced 125 Hz points strictly between `from` and `to`, in physical pixels. A tick that
+/// reaches no new pixel is `None`, which keeps the pace of slow drags without repeating a point.
+fn drag_steps(from:(i32,i32),to:(i32,i32),speed:Option<f64>)->Vec<Option<(i32,i32)>>{
+    let(dx,dy)=((to.0-from.0) as f64,(to.1-from.1) as f64);
+    let dist=dx.hypot(dy);
+    if dist<2.0{return Vec::new()}
+    let seconds=match speed{
+        Some(s)=>(dist/s.max(1.0)).clamp(0.016,1.20),
+        None=>(dist/BALANCED_RATE_PT_PER_S).clamp(0.024,0.80),
+    };
+    let steps=((seconds/0.008).ceil() as i32).clamp(2,150);
+    let mut last=from;
+    (1..steps).map(|s|{
+        let t=s as f64/steps as f64;
+        let at=((from.0 as f64+dx*t).round() as i32,(from.1 as f64+dy*t).round() as i32);
+        if at==last||at==to{return None}
+        last=at;
+        Some(at)
+    }).collect()
+}
+
+/// Posts one pointer motion. macOS applies it asynchronously and waits for that only with `settle`.
+#[cfg(target_os="macos")]
+fn inject_move(from:Option<(i32,i32)>,at:(i32,i32),settle:bool)->bool{
+    macos_events::move_to(from.or_else(native::cursor_pos).unwrap_or(at),at,settle)
+}
+#[cfg(target_os="windows")]
+fn inject_move(_from:Option<(i32,i32)>,(sx,sy):(i32,i32),_settle:bool)->bool{
+    unsafe{
+        if win32::SetCursorPos(sx,sy)==0{return false}
+        let vx=win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);let vy=win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
+        let vw=win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);let vh=win32::GetSystemMetrics(win32::SM_CYVIRTUALSCREEN);
+        if vw<=1||vh<=1{return false}
+        let ax=(((sx-vx) as i64*65535)/(vw-1) as i64).clamp(0,65535) as i32;let ay=(((sy-vy) as i64*65535)/(vh-1) as i64).clamp(0,65535) as i32;
+        send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:ax,dy:ay,mouseData:0,dwFlags:win32::MOUSEEVENTF_MOVE|win32::MOUSEEVENTF_ABSOLUTE|win32::MOUSEEVENTF_VIRTUALDESK,time:0,dwExtraInfo:0}}}])
+    }
 }
 pub struct CommandExecutor {
     /// Capture frame dimensions sent to the model (e.g. 1280x720)
@@ -212,7 +268,14 @@ impl CommandExecutor {
     /// coordinate injected by OpenDive within the active control window (`2.5s`).
     /// If detected, immediately releases all held buttons/keys within 8ms so OpenDive never fights the user!
     pub fn check_human_mouse_takeover(&mut self) -> Option<(i32, i32, i32, i32)> {
-        if self.dry_run || self.uses_window_messages() {
+        let (x, y, _) = self.last_injected_screen_pos?;
+        self.check_takeover_along((x, y))
+    }
+
+    /// `check_human_mouse_takeover` during a drag that started at `start`: a cursor that
+    /// trails the last injected point by no more than the threshold was not moved by the user.
+    fn check_takeover_along(&mut self, start: (i32, i32)) -> Option<(i32, i32, i32, i32)> {
+        if self.uses_window_messages() {
             return None;
         }
         let (ex, ey, ts) = self.last_injected_screen_pos?;
@@ -220,9 +283,10 @@ impl CommandExecutor {
             self.last_injected_screen_pos = None;
             return None;
         }
-        let (px, py) = native::cursor_pos()?;
-        let dist = ((px - ex) as f64).hypot((py - ey) as f64);
-        if dist > 135.0 {
+        let (px, py) = self.observed_cursor()?;
+        let dist = distance_to_segment((px, py), start, (ex, ey));
+        let lag = lag_behind((px, py), start, (ex, ey));
+        if dist > TAKEOVER_THRESHOLD_PX || lag > TAKEOVER_THRESHOLD_PX {
             let info = (ex, ey, px, py);
             self.last_injected_screen_pos = None;
             self.takeover_coords = Some(info);
@@ -230,6 +294,15 @@ impl CommandExecutor {
             return Some(info);
         }
         None
+    }
+
+    /// The real cursor in physical pixels. A dry run has none.
+    fn observed_cursor(&self) -> Option<(i32, i32)> {
+        #[cfg(test)]
+        if self.dry_run {
+            return self.hooks.cursor;
+        }
+        if self.dry_run { None } else { native::cursor_pos() }
     }
 
     pub fn clear_takeover_tracking(&mut self) {
@@ -1233,13 +1306,14 @@ impl CommandExecutor {
         if self.dry_run||pin.targeted{return true}
         native::cursor_pos().is_some_and(|(x,y)|(x-pin.screen.0).abs()<=2&&(y-pin.screen.1).abs()<=2)
     }
+    fn frame_at(&self,(x,y):(i32,i32))->(i32,i32){
+        let fx=(((x-self.screen_origin_x) as f64/self.screen_w as f64)*self.frame_w as f64).round() as i32;
+        let fy=(((y-self.screen_origin_y) as f64/self.screen_h as f64)*self.frame_h as f64).round() as i32;
+        (fx.clamp(0,self.frame_w-1),fy.clamp(0,self.frame_h-1))
+    }
     fn sync_actual_frame(&mut self){
         if self.dry_run||self.uses_window_messages(){return}
-        if let Some((x,y))=native::cursor_pos(){
-            self.cur_x=(((x-self.screen_origin_x) as f64/self.screen_w as f64)*self.frame_w as f64).round() as i32;
-            self.cur_y=(((y-self.screen_origin_y) as f64/self.screen_h as f64)*self.frame_h as f64).round() as i32;
-            self.cur_x=self.cur_x.clamp(0,self.frame_w-1);self.cur_y=self.cur_y.clamp(0,self.frame_h-1);
-        }
+        if let Some(p)=native::cursor_pos(){(self.cur_x,self.cur_y)=self.frame_at(p);}
     }
     fn verify_commit(&mut self,pin:&PointerPin)->MoveResult{
         if self.is_interrupted(){return Err(PointerFault::Cancelled)}
@@ -1295,26 +1369,24 @@ impl CommandExecutor {
         pts
     }
 
-    /// Official `Skydive.exe` (`DesktopPointer.swift` `0x71eb00..0x720201`) 125 Hz (`8 ms`) dual-curve motion:
-    /// - Free move (`!is_dragging`): critically-damped spring (`omega=7`) + Fitts logarithmic duration (`5200 pt/s`).
-    /// - Drag move (`is_dragging`): cubic Hermite smoothstep (`3t^2 - 2t^3`) + linear duration (`dist / rate`),
-    ///   NEVER skipping interpolation even when `speed > 5200` so games & canvases receive full `WM_MOUSEMOVE` paths!
+    /// 125 Hz (`8 ms`) pointer motion:
+    /// - Free move: critically-damped spring (`omega=7`) + Fitts logarithmic duration (`5200 pt/s`).
+    /// - Held button: see `do_drag_segment`.
     fn do_move_with_speed(&mut self,fx:i32,fy:i32,explicit_speed:Option<f64>)->MoveResult{
         if self.is_interrupted(){return Err(PointerFault::Cancelled)}
         if self.check_human_mouse_takeover().is_some(){return Err(PointerFault::Takeover)}
         let(nx,ny)=(fx,fy);
         if nx<0||nx>=self.frame_w||ny<0||ny>=self.frame_h{return Err(PointerFault::Failed("invalid_frame_coordinate"))}
         if self.dry_run||self.uses_window_messages(){return self.do_move_instant(nx,ny)}
+        if !self.held_buttons.is_empty(){return self.do_drag_segment((nx,ny),explicit_speed)}
         // Start from the actual OS cursor, not a remembered pre-idle point.
         self.sync_actual_frame();
         let(x0,y0)=(self.cur_x,self.cur_y);let(sx0,sy0)=self.frame_to_screen(x0,y0);let(sx1,sy1)=self.frame_to_screen(nx,ny);
         let dist_px=((sx1-sx0) as f64).hypot((sy1-sy0) as f64);
         if dist_px<2.0{return self.do_move_instant(nx,ny)}
-        let is_dragging=!self.held_buttons.is_empty();
         let dur_sec=match explicit_speed{
-            Some(spd) if !is_dragging&&spd>BALANCED_RATE_PT_PER_S=>0.0,
+            Some(spd) if spd>BALANCED_RATE_PT_PER_S=>0.0,
             Some(spd)=>(dist_px/spd.max(1.0)).clamp(0.016,1.20),
-            None if is_dragging=>(dist_px/BALANCED_RATE_PT_PER_S).clamp(0.024,0.80),
             None=>{let d_eff=600.0*(1.0+dist_px/100.0).ln()/LN_7;(d_eff/BALANCED_RATE_PT_PER_S).clamp(0.016,0.20)}
         };
         if dur_sec>=0.012{
@@ -1323,7 +1395,7 @@ impl CommandExecutor {
                 if self.is_interrupted(){return Err(PointerFault::Cancelled)}
                 if self.check_human_mouse_takeover().is_some(){return Err(PointerFault::Takeover)}
                 let t=s as f64/steps as f64;
-                let ease=if is_dragging{t*t*(3.0-2.0*t)}else{(1.0-(1.0+7.0*t)*(-7.0*t).exp())/SPRING_NORM};
+                let ease=(1.0-(1.0+7.0*t)*(-7.0*t).exp())/SPRING_NORM;
                 let ix=(x0 as f64+(nx-x0) as f64*ease).round() as i32;let iy=(y0 as f64+(ny-y0) as f64*ease).round() as i32;
                 self.do_move_instant(ix,iy)?;
                 #[cfg(not(test))]std::thread::sleep(Duration::from_millis(8));
@@ -1331,10 +1403,53 @@ impl CommandExecutor {
         }
         self.do_move_instant(nx,ny)?;
         #[cfg(not(test))]std::thread::sleep(Duration::from_millis(12));
+        self.confirm_arrival((nx,ny))
+    }
+
+    fn confirm_arrival(&mut self,frame:(i32,i32))->MoveResult{
         if self.is_interrupted(){return Err(PointerFault::Cancelled)}
         if self.check_human_mouse_takeover().is_some(){return Err(PointerFault::Takeover)}
-        let p=self.target_pin((nx,ny),false)?;
+        let p=self.target_pin(frame,false)?;
         if !self.actual_point_ok(&p){self.sync_actual_frame();return Err(PointerFault::Failed("pointer_not_reached"))}
+        Ok(())
+    }
+
+    /// One stretch of a held-button path. It runs at constant velocity in physical pixels and does
+    /// not pause at the end, so the stretches of a curve sent as many short moves join smoothly.
+    /// Only the end point is verified to have been reached.
+    fn do_drag_segment(&mut self,to:(i32,i32),speed:Option<f64>)->MoveResult{
+        let end=self.target_pin(to,false)?.screen;
+        let start=self.observed_cursor().unwrap_or_else(||self.frame_to_screen(self.cur_x,self.cur_y));
+        let mut from=start;
+        for at in drag_steps(start,end,speed){
+            if let Some(at)=at{
+                self.do_drag_step(start,from,at)?;
+                from=at;
+            }else{
+                if self.is_interrupted(){return Err(PointerFault::Cancelled)}
+                if self.check_takeover_along(start).is_some(){return Err(PointerFault::Takeover)}
+            }
+            #[cfg(not(test))]std::thread::sleep(Duration::from_millis(8));
+        }
+        if self.check_takeover_along(start).is_some(){return Err(PointerFault::Takeover)}
+        self.do_move_instant(to.0,to.1)?;
+        self.confirm_arrival(to)
+    }
+
+    fn do_drag_step(&mut self,start:(i32,i32),from:(i32,i32),at:(i32,i32))->MoveResult{
+        if self.is_interrupted(){return Err(PointerFault::Cancelled)}
+        if self.check_takeover_along(start).is_some(){return Err(PointerFault::Takeover)}
+        let gate=self.commit_gate.clone();let _guard=gate.lock().map_err(|_|PointerFault::Failed("commit_gate_failed"))?;
+        let frame=self.frame_at(at);
+        self.target_pin(frame,false)?;
+        if self.is_interrupted(){return Err(PointerFault::Cancelled)}
+        if !self.dry_run&&!inject_move(Some(from),at,false){self.sync_actual_frame();return Err(PointerFault::Failed("pointer_input_rejected"))}
+        (self.cur_x,self.cur_y)=frame;
+        self.mark_delivery();self.last_injected_screen_pos=Some((at.0,at.1,Instant::now()));
+        #[cfg(test)] {
+            self.hooks.moves+=1;self.hooks.drag_path.push(at);
+            if self.hooks.cancel_after_movecount==Some(self.hooks.moves){self.cancel_flag.store(true,Ordering::SeqCst);}
+        }
         Ok(())
     }
 
@@ -1355,18 +1470,8 @@ impl CommandExecutor {
             self.mark_delivery();self.cur_x=fx;self.cur_y=fy;return Ok(())
         }
         let(sx,sy)=pin.screen;
-        #[cfg(target_os="macos")] let ok=macos_events::move_to((sx,sy));
-        #[cfg(target_os="windows")] let ok=unsafe{
-            if win32::SetCursorPos(sx,sy)==0{false}else{
-                let vx=win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);let vy=win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
-                let vw=win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);let vh=win32::GetSystemMetrics(win32::SM_CYVIRTUALSCREEN);
-                if vw<=1||vh<=1{false}else {
-                    let ax=(((sx-vx) as i64*65535)/(vw-1) as i64).clamp(0,65535) as i32;let ay=(((sy-vy) as i64*65535)/(vh-1) as i64).clamp(0,65535) as i32;
-                    send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:ax,dy:ay,mouseData:0,dwFlags:win32::MOUSEEVENTF_MOVE|win32::MOUSEEVENTF_ABSOLUTE|win32::MOUSEEVENTF_VIRTUALDESK,time:0,dwExtraInfo:0}}}])
-                }
-            }
-        };
-        if !ok{self.sync_actual_frame();return Err(PointerFault::Failed("pointer_input_rejected"))}
+        let from=if self.held_buttons.is_empty(){None}else{self.last_injected_screen_pos.map(|(x,y,_)|(x,y))};
+        if !inject_move(from,(sx,sy),true){self.sync_actual_frame();return Err(PointerFault::Failed("pointer_input_rejected"))}
         self.cur_x=fx;self.cur_y=fy;
         if !self.actual_point_ok(&pin){self.sync_actual_frame();return Err(PointerFault::Failed("pointer_not_reached"))}
         self.mark_delivery();self.last_injected_screen_pos=Some((sx,sy,std::time::Instant::now()));Ok(())
@@ -2732,6 +2837,95 @@ mod tests {
         assert_eq!(out_path.status, "succeeded");
         assert_eq!((ex.cur_x, ex.cur_y), (720, 400));
         assert!(ex.held_buttons.is_empty());
+    }
+
+    #[test]
+    fn drag_steps_are_even_and_off_the_frame_grid() {
+        let steps = drag_steps((100, 200), (900, 500), Some(2600.0));
+        assert!(steps.len() > 30);
+        let mut last = (100, 200);
+        let gaps: Vec<f64> = steps.iter().flatten().chain(&[(900, 500)]).map(|&p| {
+            assert!(distance_to_segment(p, (100, 200), (900, 500)) < 0.75, "{p:?} leaves the line");
+            let gap = ((p.0 - last.0) as f64).hypot((p.1 - last.1) as f64);
+            last = p;
+            gap
+        }).collect();
+        let (min, max) = gaps.iter().fold((f64::MAX, 0.0f64), |(lo, hi), g| (lo.min(*g), hi.max(*g)));
+        assert!(max - min < 2.5, "velocity varies between {min} and {max} px per step");
+        assert!(drag_steps((5, 5), (6, 5), None).is_empty());
+    }
+
+    #[test]
+    fn drag_steps_never_repeat_a_pixel() {
+        for (to, speed) in [
+            ((12, 10), None),
+            ((12, 10), Some(1.0)),
+            ((11, 12), Some(50.0)),
+            ((60, 10), Some(50.0)),
+            ((-20, 47), Some(30.0)),
+            ((400, 300), Some(2600.0)),
+        ] {
+            let steps = drag_steps((10, 10), to, speed);
+            let mut path = vec![(10, 10)];
+            path.extend(steps.iter().flatten());
+            path.push(to);
+            assert!(path.windows(2).all(|w| w[0] != w[1]), "{to:?} at {speed:?}: {path:?}");
+        }
+        assert_eq!(drag_steps((10, 10), (60, 10), Some(50.0)).len(), 124, "a slow drag keeps its duration");
+    }
+
+    #[test]
+    fn pulling_back_along_the_drag_is_a_takeover() {
+        for (dx, dy) in [(400, 0), (-400, 0), (0, 400), (240, 320)] {
+            let start = (900, 500);
+            let end = (start.0 + dx, start.1 + dy);
+            let back = |px: i32| (end.0 - dx * px / 400, end.1 - dy * px / 400);
+            for (px, taken) in [(0, false), (50, false), (130, false), (140, true), (200, true), (400, true)] {
+                let mut ex = new_dry_executor();
+                ex.execute(&json!({"type":"drag","button":"left"}));
+                ex.last_injected_screen_pos = Some((end.0, end.1, Instant::now()));
+                ex.hooks.cursor = Some(back(px));
+                assert_eq!(ex.check_takeover_along(start).is_some(), taken, "{px} px back from {end:?}");
+                assert_eq!(ex.held_buttons.is_empty(), taken);
+            }
+        }
+    }
+
+    #[test]
+    fn chained_drag_segments_join_without_a_stall() {
+        let mut ex = new_dry_executor();
+        assert_eq!(ex.execute(&json!({"type":"drag","button":"left"})).status, "succeeded");
+        (ex.cur_x, ex.cur_y) = (100, 100);
+        ex.do_drag_segment((130, 110), Some(500.0)).unwrap();
+        assert_eq!((ex.cur_x, ex.cur_y), (130, 110));
+        ex.do_drag_segment((160, 120), Some(500.0)).unwrap();
+        let path = ex.hooks.drag_path.clone();
+        // At 1.5 screen pixels per frame pixel, no frame coordinate maps to these columns.
+        assert!(path.iter().any(|p| p.0 % 3 == 1), "{path:?} sticks to the frame grid");
+        let slowest = path.windows(2).map(|w| w[1].0 - w[0].0).min().unwrap();
+        assert!(slowest >= 3, "stalls to {slowest} px per step in {path:?}");
+        assert!(ex.held_buttons.contains("left"));
+    }
+
+    #[test]
+    fn drag_segment_stops_on_cancel_and_takeover() {
+        let mut ex = new_dry_executor();
+        ex.execute(&json!({"type":"drag","button":"left"}));
+        ex.hooks.cancel_after_movecount = Some(ex.hooks.moves + 3);
+        assert_eq!(ex.do_drag_segment((1200, 700), None), Err(PointerFault::Cancelled));
+        assert_eq!(ex.hooks.drag_path.len(), 3);
+
+        let mut ex = new_dry_executor();
+        ex.execute(&json!({"type":"drag","button":"left"}));
+        let start = ex.frame_to_screen(ex.cur_x, ex.cur_y);
+        ex.hooks.cursor = Some(start);
+        for x in [60, 120] {
+            ex.do_drag_step(start, start, (start.0 + x, start.1)).unwrap();
+        }
+        assert_eq!(ex.check_takeover_along(start), None, "a trailing cursor is not the user");
+        ex.hooks.cursor = Some((start.0 + 100, start.1 + 300));
+        assert_eq!(ex.do_drag_step(start, start, (start.0 + 180, start.1)), Err(PointerFault::Takeover));
+        assert!(ex.held_buttons.is_empty() && ex.takeover_coords.is_some());
     }
 
     #[test]

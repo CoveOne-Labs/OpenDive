@@ -54,8 +54,10 @@ pub struct SessionConfig {
     pub model: String,
     pub reasoning: String,
     pub fps: u32,
-    pub width: i32,
-    pub height: i32,
+    /// Requested video width. `None` fits the captured source, see [`capture::stream_size`].
+    pub width: Option<i32>,
+    /// Requested video height, like `width`.
+    pub height: Option<i32>,
     pub window_title: Option<String>,
     pub proof_file: Option<String>,
     pub save_frame: Option<String>,
@@ -83,9 +85,9 @@ impl Default for SessionConfig {
             prompt: String::new(),
             model: "sd-fast".to_string(),
             reasoning: "low".to_string(),
-            fps: 8,
-            width: 1280,
-            height: 720,
+            fps: 10,
+            width: None,
+            height: None,
             window_title: None,
             proof_file: None,
             save_frame: None,
@@ -192,6 +194,28 @@ fn fresh_ice_offer_identity(old:&str,new:&str)->bool{
         let a=vals(old,key);let b=vals(new,key);!a.is_empty()&&!b.is_empty()&&a.iter().all(|x|!b.contains(x))
     })
 }
+/// The H.264 `a=fmtp:` line of the `m=video` section.
+fn answered_h264_format(sdp: &str) -> Option<&str> {
+    let mut in_video = false;
+    sdp.lines().find(|l| {
+        if l.starts_with("m=") {
+            in_video = l.starts_with("m=video");
+        }
+        in_video && l.starts_with("a=fmtp:") && l.contains("profile-level-id=")
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn answered_h264_format_comes_from_the_video_section() {
+    let audio = "v=0\r\na=fmtp:1 profile-level-id=session\r\nm=audio 9 RTP/AVP 111\r\na=fmtp:111 profile-level-id=audio\r\n";
+    let video = "m=video 9 RTP/AVP 102\r\na=x-note:profile-level-id=note\r\na=fmtp:102 packetization-mode=1;profile-level-id=42e01f\r\n";
+    let data = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fmtp:5 profile-level-id=data\r\n";
+    let want = Some("a=fmtp:102 packetization-mode=1;profile-level-id=42e01f");
+    assert_eq!(answered_h264_format(&format!("{audio}{video}{data}")), want);
+    assert_eq!(answered_h264_format(&format!("{audio}{data}")), None);
+}
+
 #[cfg(test)]
 #[test]
 fn native_signaling_fresh_ice_offer_identity(){
@@ -550,6 +574,8 @@ pub async fn run_session(
         let geo = capture::primary_monitor_geometry();
         (None, geo.origin_x, geo.origin_y, geo.width, geo.height)
     };
+    let (fw, fh) = capture::stream_size((src_w, src_h), cfg.width, cfg.height);
+    logx::info("VIDEO", &format!("Stream size {fw}x{fh}@{}fps for source {src_w}x{src_h}", cfg.fps));
 
     // Optional full-lifecycle Debug Recorder (saves video.h264, video_frames.jsonl, audio.wav, events.jsonl, manifest.json)
     let recorder: Option<Arc<SessionRecorder>> = if cfg.debug_mode {
@@ -572,8 +598,8 @@ pub async fn run_session(
             model: cfg.model.clone(),
             reasoning: cfg.reasoning.clone(),
             fps: cfg.fps,
-            frame_width: cfg.width,
-            frame_height: cfg.height,
+            frame_width: fw,
+            frame_height: fh,
             screen_origin_x: src_ox,
             screen_origin_y: src_oy,
             screen_width: src_w,
@@ -592,7 +618,7 @@ pub async fn run_session(
                         "model": cfg.model,
                         "reasoning": cfg.reasoning,
                         "fps": cfg.fps,
-                        "frame_size": [cfg.width, cfg.height],
+                        "frame_size": [fw, fh],
                         "screen_geometry": [src_ox, src_oy, src_w, src_h],
                         "window_title": cfg.window_title,
                         "prompt": cfg.prompt,
@@ -946,6 +972,8 @@ pub async fn run_session(
         shared_state.set_live_status("Idle",None,None);
         return summary;
     }
+    let video_fmtp = answered_h264_format(&answer.sdp).unwrap_or("unspecified");
+    logx::info("RTC", &format!("Answered H.264 format: {video_fmtp}"));
     if let Err(e) = rtc.set_answer_sdp(&answer.sdp) {
         logx::error("RTC", &e);
         emit(UiEvent::Error(e.clone()));
@@ -1019,7 +1047,7 @@ pub async fn run_session(
                                 let wants_exact=cap_has("opendive_exact_frame_v1");
                                 if wants_exact {
                                     if !rtc.is_rust(){let msg="Exact RTP frame capability requires Rust RTC".to_owned();summary.error=Some(msg.clone());emit(UiEvent::Error(msg));return summary;}
-                                    frame_authority=FrameAuthority::new(rtc.clone(),actual.unwrap().to_owned(),target_hwnd,cfg.width,cfg.height);
+                                    frame_authority=FrameAuthority::new(rtc.clone(),actual.unwrap().to_owned(),target_hwnd,fw,fh);
                                     if frame_authority.is_none(){let msg="Exact frame scope unavailable; no actions".to_owned();summary.error=Some(msg.clone());emit(UiEvent::Error(msg));return summary;}
                                     ready["frame_capability"]=json!("opendive_exact_frame_v1");
                                     terminal_protocol=cap_has(TERMINAL_CAP);
@@ -1100,14 +1128,14 @@ pub async fn run_session(
     });
 
     // Shared cursor tracking (used in PrintWindow test mode) + inspect keyframe flag
-    let cursor_ax = Arc::new(AtomicI32::new(cfg.width / 2));
-    let cursor_ay = Arc::new(AtomicI32::new(cfg.height / 2));
+    let cursor_ax = Arc::new(AtomicI32::new(fw / 2));
+    let cursor_ay = Arc::new(AtomicI32::new(fh / 2));
     let force_kf = Arc::new(AtomicBool::new(false));
 
     let mut video = match CapturePipeline::start(
         rtc.clone(),
-        cfg.width,
-        cfg.height,
+        fw,
+        fh,
         cfg.fps,
         src_ox,
         src_oy,
@@ -1230,7 +1258,6 @@ pub async fn run_session(
     let epoch_w = replace_epoch.clone();
     let commit_gate_w=command_commit_gate.clone();
     let server_cancel_w=server_cancel_through.clone();
-    let (fw, fh) = (cfg.width, cfg.height);
 
     let interactive_mode = cfg.interactive;
     let video_fence_exec = video.fence.clone();
@@ -1936,8 +1963,8 @@ pub async fn run_session(
                                                 let _ = crate::ui::overlay::overlay().apply_command(
                                                     &pv.command,
                                                     Some(&pv.command_id),
-                                                    cfg.width,
-                                                    cfg.height,
+                                                    fw,
+                                                    fh,
                                                     src_ox,
                                                     src_oy,
                                                     src_w,
