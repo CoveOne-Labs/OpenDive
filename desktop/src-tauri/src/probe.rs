@@ -80,6 +80,11 @@ fn judge(status: StatusCode, body: &Value, config: &Config) -> Report {
                 Report::new("warn", "Reachable. Add an API key to start a session.")
             } else if models.iter().any(|m| m["id"] == config.model.as_str()) {
                 Report::new("ok", format!("Connected. {} is available.", config.model))
+            } else if !models.is_empty() && (config.model == crate::config::DEFAULT_MODEL || config.model == "skydive") {
+                Report::new(
+                    "ok",
+                    format!("Connected. {} uses the realtime endpoint (not listed in /models).", config.model),
+                )
             } else {
                 Report::new("warn", format!("Connected, but {} isn’t in the model list.", config.model))
             }
@@ -110,10 +115,34 @@ mod tests {
     }
 
     #[test]
-    fn only_a_listed_model_with_a_key_counts_as_connected() {
+    fn listed_model_is_available_with_a_key() {
         let listed = json!({ "data": [{ "id": crate::config::DEFAULT_MODEL }] });
-        assert_eq!(level(200, listed.clone(), "k"), "ok");
+        let config = Config { api_key: "k".into(), ..Default::default() };
+        let report = judge(StatusCode::OK, &listed, &config);
+        assert_eq!(report.level, "ok");
+        assert_eq!(report.text, format!("Connected. {} is available.", config.model));
         assert_eq!(level(200, listed, ""), "warn");
+    }
+
+    #[test]
+    fn unlisted_realtime_models_explain_the_realtime_endpoint() {
+        let body = json!({ "data": [{ "id": "chat" }] });
+        for model in [crate::config::DEFAULT_MODEL, "skydive"] {
+            let config = Config { api_key: "k".into(), model: model.into(), ..Default::default() };
+            let report = judge(StatusCode::OK, &body, &config);
+            assert_eq!(report.level, "ok", "{model}");
+            assert_eq!(report.text, format!("Connected. {model} uses the realtime endpoint (not listed in /models)."));
+        }
+        assert_eq!(level(200, body, ""), "warn");
+    }
+
+    #[test]
+    fn unknown_models_and_empty_or_invalid_lists_warn() {
+        let body = json!({ "data": [{ "id": "chat" }] });
+        for model in ["unknown", "sd-fsat"] {
+            let config = Config { api_key: "k".into(), model: model.into(), ..Default::default() };
+            assert_eq!(judge(StatusCode::OK, &body, &config).level, "warn", "{model}");
+        }
         assert_eq!(level(200, json!({ "data": [] }), "k"), "warn");
         assert_eq!(level(200, Value::Null, "k"), "warn");
     }
@@ -122,7 +151,11 @@ mod tests {
     fn rejected_keys_and_server_errors_are_errors() {
         assert_eq!(level(401, Value::Null, "k"), "error");
         assert_eq!(level(401, Value::Null, ""), "warn");
+        assert_eq!(level(403, Value::Null, "k"), "error");
+        assert_eq!(level(403, Value::Null, ""), "warn");
         assert_eq!(level(404, Value::Null, "k"), "warn");
+        assert_eq!(level(405, Value::Null, "k"), "warn");
+        assert_eq!(level(429, Value::Null, "k"), "warn");
         assert_eq!(level(502, Value::Null, "k"), "error");
         assert_eq!(level(302, Value::Null, "k"), "error");
     }

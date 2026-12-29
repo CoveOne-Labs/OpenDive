@@ -241,10 +241,12 @@ fn print_help() {
            --save-frame <PATH.png>    Save final captured frame PNG\n\
            --timeout <SECS>           Max session duration in headless / panel-only mode\n\
            --no-mic                   Disable microphone audio streaming\n\
+           --audio-file <PATH>        Use 48 kHz mono PCM16 WAV input with --headless\n\
            --debug                    Enable full-lifecycle debug recording (H.264 + WAV + JSONL)\n\
            --debug-dir <DIR>          Custom output directory for debug recordings (implies --debug)\n\
            --backend <MODE>           openai_skydive | custom_lora (default from panel settings)\n\
            --lora-url <URL>           Custom G4 LoRA server base URL (implies --backend custom_lora)\n\
+           --webrtc-url <URL>         WebRTC signaling URL (enables webrtc_lora, alias --signaling-url)\n\
            --lora-key <KEY>           Bearer API key for custom LoRA server\n\
            --max-steps <N>            Max visual control steps in custom_lora mode (default: 20)\n\
            --log <PATH>               Custom log file path\n\

@@ -13,8 +13,8 @@ use opendive::ui::render::{play_chime, ChimeKind};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -44,10 +44,48 @@ pub struct Notice {
 /// Everything the pill shows.
 #[derive(Clone, Serialize)]
 pub struct Status {
+    revision: u64,
     phase: Phase,
+    started_at_ms: Option<u64>,
     detail: String,
     notice: Option<Notice>,
     mic: bool,
+}
+
+impl Status {
+    fn new(mic: bool) -> Self {
+        Self {
+            revision: 0,
+            phase: Phase::Idle,
+            started_at_ms: None,
+            detail: String::new(),
+            notice: None,
+            mic,
+        }
+    }
+
+    fn set_live(&mut self, status: String) {
+        self.phase = Phase::Live;
+        if self.started_at_ms.is_none() {
+            self.started_at_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_millis() as u64);
+        }
+        self.detail = status;
+    }
+
+    fn finish(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.started_at_ms = None;
+        self.detail = String::new();
+    }
+}
+
+fn change_status(mut status: MutexGuard<'_, Status>, change: impl FnOnce(&mut Status)) -> Status {
+    change(&mut status);
+    status.revision += 1;
+    status.clone()
 }
 
 struct Session {
@@ -63,6 +101,22 @@ struct Sessions {
     current: Option<Session>,
     /// Task of the session before, which may still be closing.
     previous: Option<JoinHandle<()>>,
+}
+
+impl Sessions {
+    fn is_current(&self, id: u64) -> bool {
+        self.current.as_ref().is_some_and(|s| s.id == id)
+    }
+
+    fn current_status<'a>(&'a self, id: u64, status: &'a Mutex<Status>) -> Option<MutexGuard<'a, Status>> {
+        self.is_current(id).then(|| status.lock().unwrap())
+    }
+
+    fn take_current(&mut self) -> Option<SessionHandle> {
+        let session = self.current.take()?;
+        self.previous = Some(session.task);
+        Some(session.handle)
+    }
 }
 
 pub struct Engine {
@@ -93,12 +147,7 @@ impl Engine {
             app,
             dir,
             shared,
-            status: Mutex::new(Status {
-                phase: Phase::Idle,
-                detail: String::new(),
-                notice: None,
-                mic: config.mic_enabled,
-            }),
+            status: Mutex::new(Status::new(config.mic_enabled)),
             mic_enabled: Arc::new(AtomicBool::new(config.mic_enabled)),
             mic_level: Arc::new(AtomicU32::new(0)),
             config: Mutex::new(config),
@@ -144,15 +193,33 @@ impl Engine {
         self.status.lock().unwrap().clone()
     }
 
+    fn emit_status(&self, snapshot: Status) {
+        let _ = self.app.emit_to("pill", "status", snapshot);
+    }
+
     fn update(&self, change: impl FnOnce(&mut Status)) {
-        let mut status = self.status.lock().unwrap();
-        change(&mut status);
-        let _ = self.app.emit_to("pill", "status", status.clone());
+        self.emit_status(change_status(self.status.lock().unwrap(), change));
+    }
+
+    fn update_if_current(&self, id: u64, change: impl FnOnce(&mut Status)) -> bool {
+        let snapshot = {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(status) = sessions.current_status(id, &self.status) else {
+                return false;
+            };
+            change_status(status, change)
+        };
+        self.emit_status(snapshot);
+        true
     }
 
     fn notify(&self, kind: &'static str, text: impl Into<String>) {
         let notice = Notice { kind, text: text.into() };
         self.update(|s| s.notice = Some(notice));
+    }
+
+    fn notify_if_current(&self, id: u64, kind: &'static str, text: String) -> bool {
+        self.update_if_current(id, |s| s.notice = Some(Notice { kind, text }))
     }
 
     pub fn dismiss_notice(&self) {
@@ -165,18 +232,26 @@ impl Engine {
         // The agent looks at the application in front, which must not be this one.
         ui::restore_external_foreground();
         let mut sessions = self.sessions.lock().unwrap();
-        match &sessions.current {
-            Some(s) if !text.is_empty() => {
-                if !s.handle.steer(text.to_string()) {
-                    self.notify("warn", "The session is ending. Try again in a moment.");
-                }
+        if let Some(session) = &sessions.current {
+            if !text.is_empty() && !session.handle.steer(text.to_string()) {
+                let id = session.id;
+                drop(sessions);
+                self.notify_if_current(id, "warn", "The session is ending. Try again in a moment.".into());
             }
-            Some(_) => {}
-            None => self.start(&mut sessions, text.to_string()),
+            return;
+        }
+        let snapshot = self.start(&mut sessions, text.to_string());
+        drop(sessions);
+        let started = snapshot.phase == Phase::Connecting;
+        self.emit_status(snapshot);
+        if started {
+            play_chime(ChimeKind::Start, true);
+        } else {
+            windows::show_settings(&self.app);
         }
     }
 
-    fn start(self: &Arc<Self>, sessions: &mut Sessions, prompt: String) {
+    fn start(self: &Arc<Self>, sessions: &mut Sessions, prompt: String) -> Status {
         let config = self.config();
         if config.api_key.is_empty() {
             return self.refuse("Add your CoveOne API key in Settings to start.");
@@ -190,19 +265,19 @@ impl Engine {
         if let Err(e) = self.apply_settings(&config) {
             return self.refuse(&format!("Couldn’t save the engine settings: {e}"));
         }
-        let captures_mic = config.mic_enabled || microphone_granted();
+        let captures_mic = config.mic_enabled;
         if captures_mic {
             request_microphone_if_needed();
         }
         let mut mic_prompt_pending = !microphone_granted() && !microphone_denied();
-        let mic_warning = (config.mic_enabled && microphone_denied()).then(|| Notice {
+        let mic_warning = (captures_mic && microphone_denied()).then(|| Notice {
             kind: "warn",
             text: MIC_DENIED_NOTICE.to_string(),
         });
-        play_chime(ChimeKind::Start, true);
         self.shared.reviews.clear_session_bypasses();
-        self.update(|s| {
+        let snapshot = change_status(self.status.lock().unwrap(), |s| {
             s.phase = Phase::Connecting;
+            s.started_at_ms = None;
             s.detail = String::new();
             s.notice = mic_warning;
         });
@@ -227,7 +302,7 @@ impl Engine {
                 let run_done = meter_done.clone();
                 let run = async {
                     let _ = session::run_session(
-                        session_config(config, prompt, proxy, captures_mic),
+                        session_config(config, prompt, proxy),
                         engine.shared.clone(),
                         stop.clone(),
                         engine.mic_enabled.clone(),
@@ -250,7 +325,7 @@ impl Engine {
                             && mic_prompt_denied(&mut mic_prompt_pending, microphone_granted(), microphone_denied())
                             && engine.mic_enabled.load(Ordering::Relaxed)
                         {
-                            engine.notify("warn", MIC_DENIED_NOTICE);
+                            engine.notify_if_current(id, "warn", MIC_DENIED_NOTICE.into());
                         }
                         let raw = if engine.mic_enabled.load(Ordering::Relaxed)
                             && engine.is_live(id)
@@ -266,27 +341,22 @@ impl Engine {
                         }
                         tokio::time::sleep(MIC_METER_INTERVAL).await;
                     }
-                    if last_level != 0.0 {
-                        engine.emit_mic_level(0.0);
-                    }
                 };
                 tokio::join!(run, report, meter);
             }
-            engine.emit_mic_level(0.0);
             engine.ended(id, Phase::Idle, None);
         });
         sessions.current = Some(Session { id, handle: SessionHandle { stop_flag, steer_tx }, task, captures_mic });
+        snapshot
     }
 
-    /// Shows why a session cannot start, next to the settings that fix it.
-    fn refuse(&self, why: &str) {
+    fn refuse(&self, why: &str) -> Status {
         logx::warn("UI", &format!("Session not started: {why}"));
-        self.update(|s| {
-            s.phase = Phase::Error;
+        change_status(self.status.lock().unwrap(), |s| {
+            s.finish(Phase::Error);
             s.detail = "Not started".to_string();
             s.notice = Some(Notice { kind: "error", text: why.to_string() });
-        });
-        windows::show_settings(&self.app);
+        })
     }
 
     /// The executor reads its safety policy from the engine's own settings file.
@@ -305,22 +375,23 @@ impl Engine {
     }
 
     pub fn stop(&self) {
-        {
+        let (handle, snapshot) = {
             let mut sessions = self.sessions.lock().unwrap();
-            if let Some(session) = sessions.current.take() {
-                session.handle.stop();
-                sessions.previous = Some(session.task);
-                play_chime(ChimeKind::Stop, true);
-            }
+            let handle = sessions.take_current();
+            let snapshot = change_status(self.status.lock().unwrap(), |s| {
+                s.finish(Phase::Idle);
+                s.notice = None;
+            });
+            (handle, snapshot)
+        };
+        self.emit_status(snapshot);
+        if let Some(handle) = handle {
+            handle.stop();
+            play_chime(ChimeKind::Stop, true);
         }
         self.shared.reviews.cancel_all("session_stopped");
         ui::overlay::overlay().set_confirm_ring(None);
         self.emit_mic_level(0.0);
-        self.update(|s| {
-            s.phase = Phase::Idle;
-            s.detail = String::new();
-            s.notice = None;
-        });
     }
 
     /// Stops and waits, so held keys and buttons are released before the process exits.
@@ -362,11 +433,7 @@ impl Engine {
     }
 
     fn is_live(&self, id: u64) -> bool {
-        self.is_current(id) && self.status.lock().unwrap().phase == Phase::Live
-    }
-
-    fn is_current(&self, id: u64) -> bool {
-        self.sessions.lock().unwrap().current.as_ref().is_some_and(|s| s.id == id)
+        self.sessions.lock().unwrap().current_status(id, &self.status).is_some_and(|s| s.phase == Phase::Live)
     }
 
     fn on_event(&self, id: u64, event: UiEvent) {
@@ -374,56 +441,53 @@ impl Engine {
         if let UiEvent::TerminalNotice { received, .. } = &event {
             received.store(true, Ordering::Release);
         }
-        if !self.is_current(id) {
-            return;
-        }
-        match event {
-            UiEvent::Connecting(text) => self.update(|s| {
+        let alert = matches!(event, UiEvent::SafetyBlocked(_));
+        let updated = match event {
+            UiEvent::Connecting(text) => self.update_if_current(id, |s| {
                 s.phase = Phase::Connecting;
                 s.detail = text;
             }),
-            UiEvent::Live { status, .. } => self.update(|s| {
-                s.phase = Phase::Live;
-                s.detail = status;
-            }),
-            UiEvent::TaskLabel(text) => self.update(|s| s.detail = text),
-            UiEvent::SafetyChecking(true) => self.update(|s| s.detail = "Checking safety…".to_string()),
-            UiEvent::ActionUpdate(text) if !text.starts_with("move(") => self.update(|s| s.detail = text),
-            UiEvent::SafetyChecking(false) | UiEvent::ActionUpdate(_) | UiEvent::Stats { .. } => {}
-            UiEvent::AiMessage(text) => self.notify("info", text),
-            UiEvent::SafetyBlocked(text) => {
-                play_chime(ChimeKind::Alert, true);
-                self.notify("warn", text);
+            UiEvent::Live { status, .. } => self.update_if_current(id, |s| s.set_live(status)),
+            UiEvent::TaskLabel(text) => self.update_if_current(id, |s| s.detail = text),
+            UiEvent::SafetyChecking(true) => self.update_if_current(id, |s| s.detail = "Checking safety…".to_string()),
+            UiEvent::ActionUpdate(text) if !text.starts_with("move(") => self.update_if_current(id, |s| s.detail = text),
+            UiEvent::SafetyChecking(false) | UiEvent::ActionUpdate(_) | UiEvent::Stats { .. } => return,
+            UiEvent::AiMessage(text) => self.notify_if_current(id, "info", text),
+            UiEvent::SafetyBlocked(text) | UiEvent::TerminalNotice { message: text, .. } => {
+                self.notify_if_current(id, "warn", text)
             }
-            UiEvent::TerminalNotice { message, .. } => self.notify("warn", message),
             UiEvent::Finished(text) => {
                 logx::info("UI", &text);
-                self.ended(id, Phase::Idle, None);
+                return self.ended(id, Phase::Idle, None);
             }
             UiEvent::Error(text) => {
                 logx::error("UI", &text);
-                self.ended(id, Phase::Error, Some(Notice { kind: "error", text }));
+                return self.ended(id, Phase::Error, Some(Notice { kind: "error", text }));
             }
+        };
+        if updated && alert {
+            play_chime(ChimeKind::Alert, true);
         }
     }
 
     /// Does nothing for a session the user has already stopped or replaced.
     fn ended(&self, id: u64, phase: Phase, notice: Option<Notice>) {
-        {
+        let snapshot = {
             let mut sessions = self.sessions.lock().unwrap();
-            if sessions.current.as_ref().is_none_or(|s| s.id != id) {
+            if !sessions.is_current(id) {
                 return;
             }
-            sessions.previous = sessions.current.take().map(|s| s.task);
-        }
-        self.update(|s| {
-            s.phase = phase;
-            s.detail = String::new();
-            // The last message of the assistant stays readable after the session.
-            if notice.is_some() {
-                s.notice = notice;
-            }
-        });
+            sessions.take_current();
+            change_status(self.status.lock().unwrap(), |s| {
+                s.finish(phase);
+                // The last message of the assistant stays readable after the session.
+                if notice.is_some() {
+                    s.notice = notice;
+                }
+            })
+        };
+        self.emit_status(snapshot);
+        self.emit_mic_level(0.0);
     }
 
     pub fn reviews(&self) -> Vec<PendingReview> {
@@ -452,7 +516,7 @@ impl Engine {
     }
 }
 
-fn session_config(config: Config, prompt: String, proxy: Option<String>, captures_mic: bool) -> SessionConfig {
+fn session_config(config: Config, prompt: String, proxy: Option<String>) -> SessionConfig {
     let endpoint = if config.endpoint.is_empty() { DEFAULT_ENDPOINT.to_string() } else { config.endpoint };
     #[cfg(target_os = "windows")]
     let rtc_backend = Some(config.rtc_backend);
@@ -462,7 +526,7 @@ fn session_config(config: Config, prompt: String, proxy: Option<String>, capture
         prompt,
         model: config.model,
         reasoning: config.reasoning.as_str().to_string(),
-        enable_mic: captures_mic,
+        enable_mic: config.mic_enabled,
         proxy_override: proxy,
         backend_mode: "webrtc_lora".to_string(),
         lora_endpoint: Some(endpoint),
@@ -575,15 +639,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_revision_increments_and_serializes() {
+        let status = Mutex::new(Status::new(false));
+        assert_eq!(status.lock().unwrap().revision, 0);
+
+        let first = change_status(status.lock().unwrap(), |s| s.set_live("Live".into()));
+        let second = change_status(status.lock().unwrap(), |s| s.finish(Phase::Idle));
+        assert_eq!(first.revision, 1);
+        assert_eq!(second.revision, 2);
+        assert_eq!(serde_json::to_value(&second).unwrap()["revision"], 2);
+    }
+
+    #[test]
+    fn stopped_session_cannot_update_idle_or_replacement_status() {
+        let session = |id| Session {
+            id,
+            handle: SessionHandle { stop_flag: Arc::default(), steer_tx: mpsc::unbounded_channel().0 },
+            task: async_runtime::spawn(async {}),
+            captures_mic: false,
+        };
+        let mut sessions = Sessions { current: Some(session(1)), ..Default::default() };
+        let status = Mutex::new(Status::new(false));
+        change_status(sessions.current_status(1, &status).unwrap(), |s| {
+            s.set_live("First".into())
+        });
+
+        sessions.take_current();
+        change_status(status.lock().unwrap(), |s| s.finish(Phase::Idle));
+        assert!(sessions.current_status(1, &status).is_none());
+
+        sessions.current = Some(session(2));
+        change_status(sessions.current_status(2, &status).unwrap(), |s| {
+            s.set_live("Second".into())
+        });
+        assert!(sessions.current_status(1, &status).is_none());
+        assert_eq!(status.lock().unwrap().detail, "Second");
+    }
+
+    #[test]
+    fn status_serializes_started_at_ms() {
+        let mut status = Status::new(false);
+        let idle = serde_json::to_value(&status).unwrap();
+        assert_eq!(idle.get("started_at_ms"), Some(&serde_json::Value::Null));
+
+        status.set_live(String::new());
+        let live = serde_json::to_value(&status).unwrap();
+        assert_eq!(live["started_at_ms"], status.started_at_ms.unwrap());
+    }
+
+    #[test]
+    fn duplicate_live_updates_preserve_start_time() {
+        let mut status = Status::new(false);
+        status.set_live("Live".into());
+        assert!(status.started_at_ms.is_some());
+
+        status.started_at_ms = Some(123);
+        status.set_live("Updated".into());
+        assert_eq!(status.started_at_ms, Some(123));
+        assert_eq!(status.detail, "Updated");
+    }
+
+    #[test]
+    fn finishing_clears_start_time() {
+        for phase in [Phase::Idle, Phase::Error] {
+            let mut status = Status::new(false);
+            status.set_live(String::new());
+            assert!(status.started_at_ms.is_some());
+            status.finish(phase);
+            assert_eq!(status.started_at_ms, None);
+        }
+    }
+
+    #[test]
     fn session_goes_to_the_configured_endpoint_without_accounts() {
-        let config = Config { api_key: "sk-test".to_string(), ..Default::default() };
-        let cfg = session_config(config, "hi".to_string(), Some("direct".to_string()), false);
+        let config = Config { api_key: "sk-test".to_string(), mic_enabled: false, ..Default::default() };
+        let cfg = session_config(config, "hi".to_string(), Some("direct".to_string()));
         assert_eq!(cfg.backend_mode, "webrtc_lora");
         assert_eq!(cfg.lora_endpoint.as_deref(), Some(DEFAULT_ENDPOINT));
         assert_eq!(cfg.lora_api_key.as_deref(), Some("sk-test"));
         assert_eq!(cfg.model, crate::config::DEFAULT_MODEL);
         assert_eq!(cfg.rtc_backend, Some(RtcBackend::Builtin));
         assert!(cfg.interactive && !cfg.enable_mic && !cfg.debug_mode);
+    }
+
+    #[test]
+    fn session_captures_mic_only_when_enabled_at_start() {
+        for mic_enabled in [false, true] {
+            let config = Config { mic_enabled, ..Default::default() };
+            assert_eq!(session_config(config, String::new(), None).enable_mic, mic_enabled);
+        }
     }
 
     #[test]

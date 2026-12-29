@@ -163,6 +163,10 @@ h1, h2 { font-size: 1rem; font-weight: 600; }
   }
 }
 
+@media (prefers-contrast: more) {
+  .pill { --label-2: var(--label); }
+}
+
 .controls {
   display: flex;
   align-items: center;
@@ -184,7 +188,9 @@ h1, h2 { font-size: 1rem; font-weight: 600; }
 .status > * { pointer-events: none; }
 .status-text { min-width: 0; max-width: 112px; }
 .pill[data-phase="idle"] .status-text:has(.status-detail[hidden]) { display: none; }
-.status-label { font-size: 12px; font-weight: 600; line-height: 14px; letter-spacing: -.01em; }
+.status-head { display: flex; align-items: baseline; gap: 5px; }
+.status-label { min-width: 0; font-size: 12px; font-weight: 600; line-height: 14px; letter-spacing: -.01em; }
+.status-timer { font-size: 11px; line-height: 14px; color: var(--label-2); font-variant-numeric: tabular-nums; flex: none; }
 .status-detail { font-size: 11px; line-height: 13px; color: var(--label-2); }
 .status-label, .status-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

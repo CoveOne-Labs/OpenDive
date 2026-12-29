@@ -4,16 +4,47 @@ const $ = (id) => document.getElementById(id);
 
 const LABELS = { idle: "Idle", connecting: "Connecting", live: "Live", error: "Error" };
 
-let status = { phase: "idle", detail: "", notice: null, mic: true };
+let status = { phase: "idle", detail: "", notice: null, mic: true, revision: 0 };
+let timerInterval = null;
+let localStartedAt = null;
 let expanded = false;
 let resizing = Promise.resolve();
 
 const running = () => status.phase === "connecting" || status.phase === "live";
 
+function renderTimer() {
+  const start = status.started_at_ms;
+  const startedAt = typeof start === "number" && Number.isFinite(start) && start > 0 ? start : localStartedAt;
+  const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const hours = Math.floor(elapsed / 3600);
+  const minutes = String(Math.floor(elapsed / 60) % 60).padStart(2, "0");
+  const seconds = String(elapsed % 60).padStart(2, "0");
+  $("timer").textContent = hours ? `${hours}:${minutes}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+function syncTimer() {
+  const timer = $("timer");
+  if (status.phase !== "live") {
+    clearInterval(timerInterval);
+    timerInterval = null;
+    localStartedAt = null;
+    timer.hidden = true;
+    timer.textContent = "00:00";
+    return;
+  }
+
+  localStartedAt ??= Date.now();
+  timer.hidden = false;
+  renderTimer();
+  timerInterval ??= setInterval(renderTimer, 1000);
+}
+
 function render(next) {
+  if (typeof next.revision === "number" && next.revision < (status.revision ?? 0)) return;
   status = next;
   $("pill").dataset.phase = status.phase;
   $("label").textContent = LABELS[status.phase];
+  syncTimer();
   $("detail").textContent = status.detail;
   $("detail").hidden = !status.detail;
   $("status").title = status.detail || LABELS[status.phase];
