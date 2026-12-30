@@ -1,366 +1,242 @@
 # OpenDive
 
-[![GitHub](https://img.shields.io/badge/GitHub-MARYCOMPLEX%2FOpenDive-181717.svg?logo=github)](https://github.com/MARYCOMPLEX/OpenDive)
-[![CI](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml/badge.svg)](https://github.com/MARYCOMPLEX/OpenDive/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/MARYCOMPLEX/OpenDive?label=Release&color=0284c7)](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)
+[![Release](https://img.shields.io/github/v/release/CoveOne-Labs/OpenDive?label=Release&color=0284c7)](https://github.com/CoveOne-Labs/OpenDive/releases/latest)
+[![Platform: macOS arm64 | Windows x64](https://img.shields.io/badge/Platform-macOS%20arm64%20%7C%20Windows%20x64-0078D6.svg)](#download)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
-[![Platform: Windows x64 only](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20Only-0078D6.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Linux DO](https://img.shields.io/badge/Community-Linux%20DO-2563EB.svg)](https://linux.do/)
 
 **English** | [简体中文](README.zh-CN.md)
 
-**OpenDive** (binary: `opendive.exe`) is a high-performance **Windows desktop** alternative client written in pure Rust for the OpenAI Skydive real-time screen-vision and voice computer-use protocol. It achieves full feature parity with official `Skydive.exe` — including **native High-Risk Operation Audit Modals** (`confirm` ClickPause + target reticle ring, Guardian safety approval, and local high-risk action guard), **full-screen `DrawingScene` / `RasterInk` overlays**, **interactive `.skydivecanvas` windows**, **local sandboxed VFS & `TaskNotes` / `Feedback` popups**, **bundled open-source Apple-like typography** (**Inter v4.1** + **Noto Sans SC** + **JetBrains Mono**), and a built-in **CPA-compatible multi-account pool & "Skydive Flight Deck" Web Control Center**.
+**OpenDive** is a lightweight desktop client for Skydive real-time computer use. Type or say what you want from a small floating pill, and the assistant sees your screen and works with your mouse and keyboard. It runs on **macOS (Apple Silicon)** and **Windows (x64)**, and needs only a CoveOne API key.
+
+This document describes **v0.1.1**.
+
+[Download](#download) · [Quickstart](#quickstart) · [Using the pill](#using-the-pill) · [Settings](#settings) · [Pricing](#pricing) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source)
 
 ---
 
-## Interface & Showcase
+## Download
 
-### Web Control Center — Skydive Flight Deck
-<p align="center">
-  <img src="docs/screenshots/panel-dark-audit.png" alt="OpenDive Skydive Flight Deck Web Control Center" width="96%" />
-</p>
+**[Get the latest release](https://github.com/CoveOne-Labs/OpenDive/releases/latest)**
 
-### Native High-Risk Operation Audit Modals (Dark Obsidian & Light Porcelain)
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/audit-modal-dark.png" alt="High-Risk Operation Audit Modal (Dark Theme)" width="100%" /><br/>
-      <sub><b>Midnight Obsidian Glass (Dark)</b> — Tab to Approve · Esc to Cancel</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/audit-modal-light.png" alt="High-Risk Operation Audit Modal (Light Theme)" width="100%" /><br/>
-      <sub><b>Porcelain Mist Glass (Light)</b> — Paired with On-Screen Target Reticle</sub>
-    </td>
-  </tr>
-</table>
+| Platform | File | Requirements |
+| --- | --- | --- |
+| **macOS (Apple Silicon)** | `OpenDive_<version>_aarch64.dmg` | macOS 11 or later, `arm64`. Intel Macs are not supported. |
+| **Windows x64, full package** (recommended) | `OpenDive-Windows-x64-Standalone.zip` | Windows 10 / 11 x64. Includes a WebView2 installer in case it is missing. |
+| **Windows x64, single file** | `opendive-desktop-windows-x64.exe` | Windows 10 / 11 x64 with the WebView2 Runtime already installed. |
 
-### Native Floating Capsule, `TaskPill` & Guardian `NoticePill`
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <img src="docs/screenshots/capsule-dark-live.png" alt="Floating Capsule Live TaskPill" width="100%" /><br/>
-      <sub><b>Live TaskPill</b> + SubmissionGlow &amp; Notes</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/screenshots/capsule-dark-safety.png" alt="Guardian Safety Blocked NoticePill" width="100%" /><br/>
-      <sub><b>Safety NoticePill</b> (Blocked Verdict + Audit)</sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/screenshots/capsule-light-idle.png" alt="Floating Capsule Light Theme" width="100%" /><br/>
-      <sub><b>Porcelain Light Theme</b> (Inter + Noto Sans SC)</sub>
-    </td>
-  </tr>
-</table>
+`SHA256SUMS.txt` on the same page lists the checksums.
 
-> **Platform Support**  
-> **OpenDive currently supports Windows (Windows 10 / 11 x64) only.** macOS and Linux clients are not supported yet, because desktop capture, mouse/keyboard injection, and always-on-top floating pill rendering rely directly on native Win32 APIs (GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`), and the WebRTC media layer depends on the Windows `SkydiveRTC.dll`. Core Rust modules (multi-account pool, signaling, `computer.commands` aggregator, and local Web panel) are kept platform-decoupled for future cross-platform backends.
+### Install on macOS
 
-> **Why OpenDive?**  
-> The official Windows `Skydive.exe` has several known networking issues: it strips proxy environment variables on startup, its `FoundationNetworking` + Windows Schannel stack ignores system proxies and frequently fails TLS renegotiation under proxy/TUN setups, it has no retry logic and swallows errors behind a generic `Couldn't connect to Skydive` message, and it writes no local diagnostic logs. OpenDive rewrites the signaling layer and interactive client on top of `rustls` + `HTTP/2`, so Skydive runs reliably with low latency in any network environment where Codex works.
+1. Open the `.dmg` and drag **OpenDive** to **Applications**.
+2. Open OpenDive. If macOS blocks the first launch, choose **Open Anyway** in **System Settings → Privacy & Security**.
+3. Allow the [permissions](#macos-permissions) listed in OpenDive Settings.
+
+### Install on Windows
+
+- **`.zip`**: extract everything, then run `Install-And-Run.bat`. It installs WebView2 if needed, adds a desktop shortcut and starts OpenDive. Administrator rights are not required.
+- **`.exe`**: double-click to run.
+
+Both use the **Built-in** media engine by default, so Codex Desktop and ffmpeg are not needed. You can switch to **SkydiveRTC.dll + ffmpeg** in [Settings](#windows-media-engine).
 
 ---
 
-## Key Features
+## Quickstart
 
-- **Three-Layer High-Risk Operation Audit & Safety Gate**
-  - **Server `computer.confirm` (ClickPause)**: Renders a pulsing radial countdown target ring at the exact screen `(X, Y)` coordinate alongside a frosted-glass native audit card; supports `Tab` to continue (`continued`), countdown expiry (`elapsed`) or strict explicit approval (`confirm_explicit`), and `Esc` / `confirm.cancel` to abort (`cancelled`).
-  - **Server `computer.safety.started` / `finished` (Guardian Review)**: Displays a live checking shield pill and a dark charcoal blocked `NoticePill` with a bold red `Blocked` badge plus a custom review modal supporting safe alternative acceptance.
-  - **Configurable Local High-Risk Guard (`high_risk` / `strict` / `server_only`)**: Intercepts irreversible actions (`Shift+Delete`, `Alt+F4`, `Ctrl+Shift+Delete`, `Win+R`, destructive shell commands like `rm -rf` / `format` / `diskpart` / `reg delete`, and sensitive payment/uninstall contexts) with Allow Once, Trust This Session, or Deny, synchronized live with the Web Control Center and recorded in the Audit Log.
-- **Full Official Skydive Tool & Native Popup Parity**
-  - **Full-Screen Transparent Overlay (`DrawingScene` & `RasterInk`)**: Supports `box`, `fill`, `rect`, `line`, `platter`, `circle`, `arc`, `polyline`, `label`, `ink` (`pen..pen7` / `bg` / `text1` / `eraser` with streaming `begin`/`delta` previews), `annotations.clear`, `angle`, and click ripples; capture-visible (`WDA_NONE`) so the model can visually verify its own annotations.
-  - **Interactive `.skydivecanvas` Windows**: Full `canvas` and `canvas.list` protocol support with freehand user drawing, clear, and `.skydivecanvas` + PNG export.
-  - **Local Sandboxed VFS, `VFSPatch` & Native Popups**: Manages `preferences.md`, `memory.md`, and `task<N>/notes.md` with atomic `*** Begin Patch` patching, `task.activate` / `task.dismiss` / `task.finish` lifecycle, `computer.label.updated`, `tool.call` → `tool.result.submit`, native always-on-top **TaskNotes** editor popup, **Feedback** diagnostics popup, context menu, system tray, global launcher hotkey (`Ctrl+Alt+Space`), and synthesized chime feedback.
-- **Dual-Theme Glassmorphism & Bundled Open-Source Apple-Like Typography**
-  - Pure Rust 2D SDF premultiplied-ARGB frosted glass rendering (`UpdateLayeredWindow`) in **Midnight Obsidian (Dark)** and **Porcelain Mist (Light)** themes with an animated 6-petal Skydive Blossom orb, bottom `SubmissionGlow`, inline reasoning effort chip (`Low`/`Med`/`High`/`XHi`), 4-bar voice waveform, and automatic `WDA_EXCLUDEFROMCAPTURE` capture exclusion.
-  - Bundles SIL OFL 1.1 **Inter v4.1** (open-source counterpart to Apple SF Pro) and **JetBrains Mono** directly inside `opendive.exe` via Win32 `AddFontMemResourceEx` and local `/assets/fonts/` routes, paired with baseline-aligned **Noto Sans SC** (PingFang-like open-source CJK) for 100% offline macOS-grade typography.
-- **Built-in Local Web Control Center ("Skydive Flight Deck" & CPA Multi-Account Pool)**
-  - Pure Rust embedded server listening on `http://127.0.0.1:17891` with 6 tabs: Overview & High-Risk Audit, CPA Account Pool, VFS Memory & Task Notes, Canvas & Screen Annotations, Safety Policy & Settings, and Feedback & Diagnostic Logs.
-  - Supports CPA (`CLIProxyAPI`) flat `codex-*.json`, Codex CLI `~/.codex/auth.json`, nested `agent_identity`, JSON arrays / NDJSON paste, drag-and-drop upload, one-click local scan, multi-workspace isolation by `account_id`, live **5-hour / 7-day** quota bars, automatic OAuth refresh, and `failover` / `round_robin` / `pinned` routing.
-- **Reliable `rustls` HTTP/2 Signaling & Low-Latency Real-Time A/V**
-  - Automatically reads `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` and Windows WinINet proxy settings with IPv4 direct binding, 150 ms local proxy probing, 3.5 s fast failover, and automatic `Bearer` token redaction.
-  - Native Win32 GDI / `PrintWindow` capture → zero-latency H.264 + 48 kHz mono PCM16 FIFO `WaveIn` / WASAPI audio → `SkydiveRTC.dll` / native Rust WebRTC transport, with full RTCP PLI, `inspect` fences, and streaming `computer.commands` execution.
+1. Create an API key at **[dashboard.coveone.dev](https://dashboard.coveone.dev)** and bind it to an [eligible group](#eligible-groups).
+2. Open OpenDive. Settings opens automatically on the first launch.
+3. Leave **Endpoint** at its default, `https://api.coveone.dev/v1`. If you type it yourself, keep the `/v1`.
+4. Paste your key into **API Key** and click **Test Connection**.
+5. On macOS, allow **Screen Recording** and **Accessibility**, then click **Reopen OpenDive**.
+6. Type a task in the pill and press **Enter**, or click **Start session** with an empty field and speak.
 
----
+### Eligible groups
 
-## Local Web Panel & Multi-Account Pool
-
-OpenDive embeds a self-contained single-page Web management panel at `http://127.0.0.1:17891`. Open or launch it using any of the following methods:
-
-- **From the Floating Pill**: Click the **sliders settings icon** on the right side of the pill, or **right-click** any blank area on the pill, to open the panel in your default browser.
-- **From the Command Line**:
-  - `opendive.exe --panel`: Starts the floating pill and automatically opens the panel in your browser.
-  - `opendive.exe --panel-only`: Runs only the local Web panel (no floating pill). Combine with `--panel` to auto-open the browser.
-  - `opendive.exe --panel-port <PORT>`: Sets a custom local port (default: `17891`; automatically falls back to a free loopback port if busy).
-
-### 1. Import Sources & Credential Formats
-
-On first launch, if the local account pool is empty, OpenDive silently checks `~/.codex/auth.json` and initializes the default account. Afterwards, you can batch-import credentials in any of the following formats from the panel:
-
-| Format / Source | Structure & Details |
+| Group | Skydive |
 | --- | --- |
-| **CLIProxyAPI (CPA) flat format** | `codex-*.json` with `type: "codex"` (also accepts `openai` / `chatgpt` / `skydive`) and top-level `access_token`, `refresh_token`, `account_id`, `email`, etc. |
-| **Official Codex CLI nested format** | `~/.codex/auth.json` with `access_token`, `refresh_token`, `id_token`, and `account_id` nested under `tokens` |
-| **CPA `agent_identity` nested format** | Nested structure containing `agent_identity` and `tokens` objects |
-| **Batch collections** | JSON arrays (`[...]`), wrapper objects (`{"accounts": [...]}` / `{"items": [...]}`), and **NDJSON** (one JSON object per line) |
-| **Multi-file drag & drop / picker** | Drag multiple `.json` files onto the upload zone, select multiple files, or paste directly into the text box |
-| **One-click local scan** | Scans `~/.codex/auth.json` and `~/.cli-proxy-api/*.json`, or any custom directory/file path entered in the panel (automatically skips non-Codex providers such as `claude` / `gemini`) |
+| `0.15x \| GPT 混合池` | ✅ Supported |
+| `0.3x \| GPT Pro稳定` | ✅ Supported |
+| `GPT 订阅分组` | ✅ Supported |
+| `0.088x \| 迁移期福利分组` | ❌ **Not supported** |
 
-### 2. Multi-Workspace Isolation
+> [!WARNING]
+> Skydive requests made with a key bound to `0.088x | 迁移期福利分组` are rejected. Use a key from an eligible group instead.
 
-- The pool deduplicates primarily by **`account_id`** (plus `chatgpt_account_id` / JWT claim account IDs): when a single email belongs to multiple Teams or Workspaces with distinct `account_id` values, they are stored as separate entries without overwriting each other.
-- Only when either credential lacks an `account_id` does it fall back to matching by `email` (case-insensitive) or identical `access_token`.
+---
 
-### 3. Live 5h / 7d Quota Monitoring & Auto OAuth Refresh
+## Using the pill
 
-- **Live Quota Query (`wham/usage`)**: Query a single account or all enabled accounts via `GET https://chatgpt.com/backend-api/wham/usage` to display **5-hour (Primary) and 7-day (Secondary) utilization bars, reset countdowns, plan tier, and limit status (`limit_reached` / `allowed`)**.
-- **Automatic OAuth Token Refresh (with `refresh_token` Rotation)**: When auto-refresh is enabled and an account has a `refresh_token`, OpenDive exchanges it via `https://auth.openai.com/oauth/token` for a fresh `access_token`, persists the rotated `refresh_token` and `id_token`, and updates the JWT expiry timestamp:
-  - **Proactive pre-session refresh**: Refreshes automatically when `access_token` is empty or expires within 30 seconds.
-  - **Reactive HTTP 401 refresh**: Automatically refreshes and immediately retries once when signaling or quota queries return `HTTP 401`.
-
-### 4. Routing & Rotation Modes
-
-Hot-switch between the following three modes under **Session & Network Settings** in the Web panel (persisted to `%APPDATA%\OpenDive\settings.json` and applied to new sessions immediately):
-
-| Mode | Routing & Failover Behavior |
+| Action | Result |
 | --- | --- |
-| **`failover` (default)** | Prefers the designated default account, keeping remaining healthy enabled accounts as ordered backups. On **`HTTP 429`**, places the rate-limited account into a **15-minute cooldown** and fails over seamlessly to the next healthy account. On **`HTTP 401`**, attempts auto OAuth refresh and retry before failing over. |
-| **`round_robin`** | Maintains a persistent cursor (`rr_cursor`) to cycle through all enabled, healthy (not cooled down, not limit-reached) accounts across sessions, while retaining 429 cooldown and 401 refresh/failover handling. |
-| **`pinned`** | Strictly uses the selected default account (when present and enabled) without switching to other pool accounts (auto OAuth refresh still applies). |
+| Type a task and press **Enter** | Starts a session |
+| Click **Start session** with an empty field | Starts a session and waits for your voice or text |
+| Type and press **Enter** during a session | Sends a new instruction to the running session |
+| Click the microphone | Mutes or unmutes |
+| Click **Stop session**, or press **Esc** twice quickly | Ends the session |
+| Click the gear | Opens Settings |
+| Right-click the pill | **Settings…** and **Quit OpenDive** |
+| Drag the pill | Moves it |
 
-> If every enabled account is currently cooled down or limit-reached, the scheduler falls back to the full list of enabled accounts so connectivity is never completely blocked.
+**What the pill shows**
 
-### 5. Local Security & Persistence
+- **Status**: `Idle`, `Connecting`, `Live` or `Error`, with the current step below it.
+- **Session timer**: live elapsed time next to `Live`, as `MM:SS` or `H:MM:SS`.
+- **Microphone**: a green ring that follows your voice level, or a red crossed-out icon when muted.
+- **Notices**: messages and errors, including a warning when macOS denies microphone access.
 
-- **Loopback-only binding**: Strictly binds to `127.0.0.1` — never listens on `0.0.0.0` or exposes external ports.
-- **DNS rebinding & CSRF protection**: Enforces strict validation on HTTP `Host` (`127.0.0.1[:port]` / `localhost[:port]` only) and `Origin` headers; cross-origin or rebound requests receive `HTTP 403`. All responses include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
-- **No plaintext tokens in browser responses**: Web API responses (`PublicAccountView`) expose only a masked `token_preview` (first 6 chars + `…` + last 4 chars) and a `has_refresh_token` boolean — plaintext `access_token`, `refresh_token`, and `id_token` values are never sent to the browser or written to logs.
-- **Local storage paths**: Pool data and settings live in `%APPDATA%\OpenDive\` (`accounts.json` and `settings.json`, overridable via `OPENDIVE_HOME`). Removing an account from the panel deletes only OpenDive's local pool entry and never modifies `~/.codex/auth.json` or original CPA files.
-
----
-
-## Project Structure
-
-```text
-opendive/
-├── Cargo.toml
-├── LICENSE
-├── README.md                  # English documentation (default)
-├── README.zh-CN.md            # Simplified Chinese documentation
-├── assets/
-│   └── fonts/                 # Bundled SIL OFL 1.1 Inter v4.1 & JetBrains Mono fonts
-├── crates/                    # Workspace media transport & H.264 review helper crates
-├── docs/
-│   └── screenshots/           # UI & high-risk audit showcase screenshots
-├── scripts/
-│   └── e2e_workbench.py       # Native Win32 end-to-end verification workbench
-└── src/
-    ├── main.rs                # CLI parser, preview flags & GUI / Headless / Panel-Only entry points
-    ├── core/
-    │   ├── accounts.rs        # CPA/Codex multi-account pool, OAuth refresh, quota & AppSettings
-    │   ├── auth.rs            # ~/.codex/auth.json loader and JWT claims parser
-    │   ├── logx.rs            # UTF-8 logger with automatic Bearer token redaction
-    │   ├── proxy.rs           # Env var and Windows WinINet registry proxy detection
-    │   ├── recorder.rs        # Full-lifecycle async Debug recorder (H.264 / WAV / JSONL)
-    │   ├── safety.rs          # Three-layer High-Risk Action Audit Engine & ReviewBroker
-    │   ├── session.rs         # Async session orchestrator (WebRTC / A/V / commands / safety / tools)
-    │   └── vfs.rs             # Local sandboxed VFS, atomic VFSPatch applier, tasks & feedback store
-    ├── net/
-    │   ├── lora.rs            # Optional LoRA / custom gateway health & bridge support
-    │   ├── rtc.rs             # SkydiveRTC.dll & native Rust WebRTC transport wrapper
-    │   └── signaling.rs       # rustls HTTP/2 signaling client with fast failover & bootstrap extensions
-    ├── media/
-    │   ├── audio.rs           # 48 kHz mono PCM16 FIFO live microphone streamer
-    │   ├── capture.rs         # Desktop/window capture + H.264 encoder pipe + PNG export
-    │   ├── frame_authority.rs # Exact-frame fence & inspect observation coordination
-    │   └── source_roi.rs      # ROI / frame crop coordinate utilities
-    ├── input/
-    │   ├── protocol.rs        # Streaming computer.commands aggregator and NTP result builder
-    │   ├── keymap.rs          # Windows virtual-key mapping and SendInput / child-window hit testing
-    │   ├── pointer_guard.rs   # Pointer safety and focus preservation guard
-    │   └── executor.rs        # Full Skydive command engine (input, confirm, drawing, ink, canvas, VFS)
-    ├── platform/
-    │   └── win32.rs           # Zero-bloat Win32 FFI bindings (menus, hotkeys, tray, fonts, GDI)
-    ├── ui/
-    │   ├── mod.rs             # Dual-theme floating capsule, NoticePill/TaskPill, context menu & tray
-    │   ├── render.rs          # Pure Rust 2D SDF glass rasterizer & Inter+Noto Sans SC dual-font engine
-    │   ├── review_modal.rs    # Custom frosted-glass High-Risk Audit & ClickPause review modal
-    │   ├── overlay.rs         # Full-screen transparent DrawingScene, RasterInk & confirm reticle overlay
-    │   ├── canvas.rs          # Interactive .skydivecanvas floating workspace windows
-    │   └── popups.rs          # Native Win32 TaskNotes (VFS editor) and Feedback diagnostics popups
-    └── web/
-        ├── mod.rs             # Loopback HTTP/1.1 API server + offline font asset routes
-        └── panel.html         # 6-tab "Skydive Flight Deck" Web Control Center
-```
+If you start a session muted, the microphone is not opened. Unmuting then takes effect in the next session.
 
 ---
 
-## Platform Support & Requirements
+## Settings
 
-### Platform Support
+Changes are saved automatically and apply to the next session.
 
-- **Supported**: **Windows 10 / 11 (x64) only**.
-- **Not yet supported**: **macOS and Linux clients**. Desktop capture, audio input, input injection, and transparent always-on-top rendering call Win32 APIs directly, and the WebRTC runtime relies on Windows `SkydiveRTC.dll`. The core Rust logic and Skydive protocol layer remain cleanly decoupled for future cross-platform media/input backends.
+| Setting | Options | Default |
+| --- | --- | --- |
+| **Endpoint** | An `https://` URL | `https://api.coveone.dev/v1` |
+| **API Key** | Your CoveOne key, stored on this computer | – |
+| **Test Connection** | Checks the endpoint, key and proxy | – |
+| **Model** | Model name | `sd-fast` |
+| **Reasoning Effort** | `Low` / `Medium` / `High` | `Low` |
+| **Confirm Risky Actions** | On / Off | On |
+| **Proxy** | `Auto` / `Custom` / `Direct` | `Auto` |
+| **Media Engine → Backend** (Windows) | `Built-in` / `SkydiveRTC.dll + ffmpeg` | `Built-in` |
+| **Permissions** (macOS) | Screen Recording, Accessibility, Microphone | – |
 
-### Requirements
+- **Confirm Risky Actions** asks before actions such as deleting files or running dangerous commands. Confirmations requested by the server appear even when this is off.
+- **Test Connection** does not start a session, so it does not check your balance or whether your group supports Skydive.
 
-1. **OS**: Windows 10 / 11 (64-bit x64).
-2. **Account Credentials** (either or both):
-   - Logged into Codex CLI or Codex Desktop locally with `%USERPROFILE%\.codex\auth.json` (or custom path via `CODEX_HOME`);
-   - Or import **CLIProxyAPI (CPA)** `codex-*.json` / Codex `auth.json` credentials directly in the built-in Web management panel.
-3. **WebRTC Runtime**: OpenAI Codex Desktop installed (OpenDive auto-locates `SkydiveRTC.dll` via `Get-AppxPackage OpenAI.Codex`, or you can set `SKYDIVE_RTC_DIR` / place the DLLs next to `opendive.exe`).
-4. **FFmpeg**: `ffmpeg.exe` available on `PATH`, placed next to `opendive.exe`, or specified via `FFMPEG_PATH`.
+### Proxy
 
----
-
-## Download Prebuilt Release (Recommended)
-
-No Rust toolchain required — grab the latest CI-built Windows x64 binary directly from **[GitHub Releases](https://github.com/MARYCOMPLEX/OpenDive/releases/latest)**:
-
-1. Download **`opendive-<version>-windows-x64.zip`** (portable bundle) or **`opendive-windows-x64.exe`** (single standalone executable).
-2. Double-click `opendive.exe` to launch the always-on-top floating capsule (click the sliders icon or right-click to open the local Web Flight Deck panel).
-3. Verify file integrity optionally via the accompanying `SHA256SUMS.txt`.
-
-> Releases are automatically built, tested, and published by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) on every `v*` tag push.
-
----
-
-## Build & Test (From Source)
-
-Verified with the Rust `stable-x86_64-pc-windows-gnu` (MinGW-w64) toolchain (MSVC is also supported):
-
-```powershell
-# Formatting and static checks (zero warnings)
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-
-# Run unit tests
-cargo test
-
-# Build optimized single-file release binary (includes bundled offline fonts)
-cargo build --release
-```
-
-The release executable is written to `target\release\opendive.exe`.
-
----
-
-## Desktop App (macOS & Windows)
-
-[`desktop/`](desktop/README.md) is a lightweight Tauri v2 app for CoveOne: a floating pill that needs only an endpoint and an API key, with no accounts to import.
-
-```sh
-cd desktop && npm install && npm run build
-```
-
----
-
-## Usage
-
-### 1. Floating Pill Mode (Default)
-
-Double-click `target\release\opendive.exe`:
-
-| Action | Description |
+| Mode | Behavior |
 | --- | --- |
-| Type a task and press **Enter** (or click the dark round button) | Start a live screen + voice session |
-| Type and press **Enter** while a session is running | Send a live steering instruction (`input.text.append`) |
-| Click the microphone button | Toggle mic / mute (with real-time volume pulse) |
-| Click the sliders icon or right-click the pill | Open the built-in Web management panel (`http://127.0.0.1:17891` by default) |
-| Press **Esc** | Clear the input box; stop the active session if empty |
-| Drag any blank area of the pill | Reposition the always-on-top floating pill |
-| Click `Retry` | Reconnect with the same task prompt |
-| **Double-click the bottom status bar** | Open the full diagnostic log `opendive.log` in Notepad |
-| Click `×` in the top-right corner | Stop the session and exit |
+| **Auto** | Uses the proxy from your environment variables or system settings when it is reachable |
+| **Custom** | Uses the **Proxy URL** you enter, such as `http://127.0.0.1:7890` (`http://` or `https://`) |
+| **Direct** | Ignores proxy settings |
 
-### 2. Panel-Only & Headless CLI Mode
+### Windows media engine
 
-```powershell
-# Run only the local Web management panel and open it in the browser
-.\target\release\opendive.exe --panel-only --panel --panel-port 17891
-
-# Run a headless automated task
-.\target\release\opendive.exe --headless --prompt "Open Notepad and type Hello" --timeout 30
-```
-
-Common flags:
-
-```text
---panel                    Automatically open the built-in Web panel in the browser on startup
---panel-only               Run only the local Web management panel (no floating pill)
---panel-port <PORT>        Local port for the Web panel (default: 17891)
---headless                 Run without the floating pill and print a JSON summary on exit
---prompt <TEXT>            Initial task prompt
---model <MODEL>            Override model name (default from panel config: sd-fast)
---reasoning <LEVEL>        Reasoning effort: low | medium | high (default: low)
---fps <N>                  Video streaming FPS 1..30 (default: 10)
---width <PX>               Video width, up to 1920 (default: fitted to the source)
---height <PX>              Video height, up to 1080 (one side alone keeps the aspect ratio)
---window-title <TITLE>     Bind to a specific Win32 window (PrintWindow capture mode)
---proof-file <PATH>        Auto-stop once this JSON file reports verified=true
---save-frame <PATH.png>    Save the final captured frame on exit
---timeout <SECS>           Maximum runtime in seconds for headless or panel-only mode
---no-mic                   Disable microphone capture
---debug                    Enable full-lifecycle Debug recording (H.264, 48 kHz WAV & JSONL trace)
---debug-dir <DIR>          Custom output directory for Debug recordings (implies --debug)
---log <PATH>               Custom log file path
--h, --help                 Print CLI help
-```
-
-### 3. Debug Recording Mode
-
-Enable full-lifecycle recording via `--debug` / `--debug-dir <DIR>`, or by toggling **Debug Recording** under **Session & Network Settings** in the Web panel. Recording writes asynchronously on a dedicated background thread with zero blocking on live streaming or input execution, creating a per-session directory `session_<YYYYMMDD_HHMMSS>_<id>/`:
-
-| File | Description |
+| Backend | Requirements |
 | --- | --- |
-| `manifest.json` | Session metadata (model, FPS, video/screen geometry, timestamps, media stats, exit summary — **never contains tokens**) |
-| `events.jsonl` | Timeline aligned by monotonic `t_ms`, NTP timestamps, and `video_frame_idx` (signaling summaries, raw `rtc.recv`/`rtc.send` JSON, cursor & results before/after every `cmd.exec`, `audio.sync`, periodic RTT stats) |
-| `video.h264` | Exact Annex-B H.264 bitstream pushed to WebRTC (zero re-encoding, compact, identical to what the remote model sees) |
-| `video_frames.jsonl` | Per-frame timestamp and byte-offset index (`frame_idx`, `t_ms`, `ntp_ms`, `byte_offset`, `is_idr`, `pli_replay`) |
-| `audio.wav` | Standard 48 kHz mono 16-bit PCM WAV strictly aligned to the session timeline (zero-padded during silence, playable or ready for audio models) |
+| **Built-in** (default) | No extra downloads. Windows N / KN editions need Microsoft's Media Feature Pack. |
+| **SkydiveRTC.dll + ffmpeg** | `SkydiveRTC.dll` from Codex Desktop, the app folder or `SKYDIVE_RTC_DIR`, and `ffmpeg.exe` from the app folder, `PATH` or `FFMPEG_PATH` |
 
-```powershell
-# Enable Debug recording from the CLI
-.\target\release\opendive.exe --debug --debug-dir D:\opendive_recordings
+With the second option selected, Settings shows whether each file is `Found` or `Not found`. Click **Recheck** after installing one.
 
-# Losslessly mux the recording into a playable MP4 with audio using FFmpeg
-ffmpeg -r 8 -i video.h264 -i audio.wav -c:v copy -c:a aac -shortest session.mp4
-```
+---
 
-### 4. End-to-End Verification Workbench
+## Pricing
 
-The repository includes a native Win32 interactive workbench at [scripts/e2e_workbench.py](scripts/e2e_workbench.py) to verify the full closed loop (*click generate → read dynamic text → type character by character → click submit & verify*):
+Sessions are billed in **Credits**: **50 Credits** to start plus **100 Credits per minute**, multiplied by your group's rate.
 
-```powershell
-# Terminal 1: start the verification workbench
-python scripts\e2e_workbench.py
+| Group | Session start | Per minute |
+| --- | --- | --- |
+| `0.15x \| GPT 混合池` | 7.5 Credits | 15 Credits |
+| `0.3x \| GPT Pro稳定` | 15 Credits | 30 Credits |
+| `GPT 订阅分组` (1.00x) | 50 Credits | 100 Credits |
 
-# Terminal 2: run OpenDive to complete verification automatically
-.\target\release\opendive.exe --headless --no-mic `
-  --window-title "Skydive E2E Verification Workbench" `
-  --proof-file scripts\skydive_e2e_proof.json `
-  --timeout 55 `
-  --prompt "Click [1] GENERATE CODE, read the generated SKY-XXXX code, type it into the white input box, click [2] SUBMIT, and stop once VERIFIED PASSED appears."
-```
+`GPT 订阅分组` usage is deducted from your subscription quota.
+
+### New Year offer: 5 free minutes a day
+
+- **Who**: paid users, including migrated paid users.
+- **When**: through **2027-01-03 23:59 (UTC+8)**. The allowance resets daily at **00:00 (UTC+8)**.
+- **No balance needed**: eligible users can use the free minutes even with a pay-as-you-go balance of 0.
+- **After 5 minutes**: the session continues without disconnecting, at your group's normal rate, until your balance or quota runs out.
 
 ---
 
 ## Troubleshooting
 
-- **`SkydiveRTC.dll` not found**: Make sure OpenAI Codex Desktop is installed, or set `SKYDIVE_RTC_DIR` to the directory containing `SkydiveRTC.dll`.
-- **`ffmpeg.exe` not found**: Install FFmpeg (e.g., `winget install Gyan.FFmpeg`) and ensure it is on `PATH`, or set `FFMPEG_PATH`.
-- **Authentication error (`HTTP 401`) or rate limit (`HTTP 429`)**: Open the local Web panel to click **Refresh Token**, enable auto-refresh, or import multiple Codex / CPA accounts with `failover` / `round_robin` enabled. If an account lacks a valid `refresh_token`, sign in again via Codex or re-export its CPA credentials.
-- **Inspect detailed network and command logs**: Double-click the bottom status bar of the floating pill, expand the redacted diagnostic log section at the bottom of the Web panel, or open `opendive.log` next to `opendive.exe` (all `Bearer` tokens are redacted automatically).
+### macOS permissions
+
+| Permission | Needed for |
+| --- | --- |
+| **Screen Recording** | Seeing the screen (required) |
+| **Accessibility** | Using the mouse and keyboard (required) |
+| **Microphone** | Voice input (optional) |
+
+Open each one from **OpenDive Settings → Permissions**. Reopen OpenDive after allowing Screen Recording or Microphone.
+
+**Accessibility shows `Not Allowed` although the switch is on.** This can happen after an update:
+
+1. Open **System Settings → Privacy & Security → Accessibility**.
+2. Select **OpenDive** and remove it with **−**. Turning the switch off and on is not enough.
+3. Add OpenDive again with **+** and turn it on.
+4. Quit and reopen OpenDive.
+
+### Windows audio and media engine
+
+- **No voice input**: check that the pill is not muted and that the right microphone is the default recording device in Windows sound settings. OpenDive records from that device through WASAPI.
+- **Switching microphones**: v0.1.1 and later reconnect to the default device when the current one is unplugged or stops responding. If you changed the default while the old one is still connected, start a new session.
+- **`SkydiveRTC.dll` or `ffmpeg.exe` not found**: set **Media Engine → Backend** to **Built-in**, or install the missing file and click **Recheck**.
+- **The window does not open**: install the WebView2 Runtime by running `Install-And-Run.bat` from the `.zip`.
+
+### Connection and billing errors
+
+Run **Test Connection** first, then find your message below.
+
+| Symptom | What to do |
+| --- | --- |
+| Can't reach the endpoint, or it didn't answer in time | Try another **Proxy** mode. With **Custom**, check that the proxy is running and the port is correct. |
+| `HTTP 401`, or the API key was rejected | Copy the key again from the [dashboard](https://dashboard.coveone.dev). |
+| `HTTP 402`, `Insufficient balance` or `Balance exhausted` | Your balance or subscription quota has run out. Top up, or use a key from another eligible group. |
+| `HTTP 403`, or the group is not supported | Check the key's group. `0.088x \| 迁移期福利分组` does not support Skydive, so use an [eligible group](#eligible-groups). |
+| `HTTP 404` | Check that **Endpoint** is `https://api.coveone.dev/v1`, including `/v1`. |
+| **Test Connection** passes but a session won't start | Check your balance and the key's group. The test covers neither. |
+
+### Blurry picture or imprecise clicks
+
+Update to **v0.1.1 or later**. It fixes stretched images on displays that are not 16:9 and makes drags follow the intended path.
+
+### Logs
+
+Include the log when you report a problem, after checking it for private information.
+
+- **macOS**: `~/Library/Application Support/OpenDive/desktop/opendive-desktop.log`
+- **Windows**: `%APPDATA%\OpenDive\desktop\opendive-desktop.log`
+
+---
+
+## Build from source
+
+You need stable Rust, Node.js and, on Windows, the MSVC build tools.
+
+```sh
+cd desktop
+npm install
+npm run dev      # run in development
+npm run build    # build the installers for this system
+```
+
+See [`desktop/README.md`](desktop/README.md) for output paths and launch arguments.
+
+The repository root also contains the `opendive` command-line client, which is meant for development and is not part of the release downloads:
+
+```sh
+cargo test
+cargo build --release
+./target/release/opendive --help
+```
+
+| Path | Contents |
+| --- | --- |
+| [`desktop/`](desktop) | Desktop app: pill, Settings and review window |
+| [`src/`](src) | Shared engine and command-line client |
+| [`crates/`](crates) | Media transport and video encoding |
+| [`scripts/`](scripts) | End-to-end test workbench for Windows |
 
 ---
 
 ## Acknowledgements
 
-Inspired and supported by discussions on network troubleshooting, protocol analysis, and engineering sharing in the **[Linux DO community](https://linux.do/)**.
-
----
+OpenDive builds on [MARYCOMPLEX/OpenDive](https://github.com/MARYCOMPLEX/OpenDive), with thanks to the [Linux DO community](https://linux.do/).
 
 ## Disclaimer & License
 
-- OpenDive is an independent, community-developed experimental third-party client and is not affiliated with OpenAI. Use it only with accounts and devices you are authorized to access, and comply with OpenAI's Terms of Service.
-- Released under the [MIT License](LICENSE). Bundled open-source fonts (**Inter v4.1** and **JetBrains Mono**) are licensed under the **SIL Open Font License 1.1** (see [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt)).
+OpenDive is an independent, experimental third-party client and is not affiliated with OpenAI. Use it only with accounts and devices you are authorized to access, and follow the applicable terms of service.
+
+Released under the [MIT License](LICENSE). The bundled Inter and JetBrains Mono fonts use the [SIL Open Font License 1.1](assets/fonts/OFL-Inter.txt).
